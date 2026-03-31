@@ -1,0 +1,71 @@
+import type { IBrowserEngine } from './interface.js';
+import type { DeviceProfile, NetworkProfile, A11yIssue } from '../types.js';
+
+const NOT_LAUNCHED =
+  'ChromeEngine requires the Claude Code native Chrome integration. Run: claude --chrome qa-runner --engine=chrome <tests.qa.md>';
+
+/**
+ * Chrome engine stub — wraps Claude's native `--chrome` integration.
+ * Methods return rejected promises so they satisfy the interface without
+ * triggering `@typescript-eslint/require-await` on empty async bodies.
+ */
+export class ChromeEngine implements IBrowserEngine {
+  private currentUrl = '';
+
+  launch(_device: DeviceProfile, _network?: NetworkProfile, _headless?: boolean, _disableCors?: boolean): Promise<void> {
+    return Promise.reject(new Error(NOT_LAUNCHED));
+  }
+
+  navigate(url: string): Promise<void> {
+    this.currentUrl = url;
+    return Promise.reject(new Error('ChromeEngine.navigate: engine not launched'));
+  }
+
+  click(_target: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.click: engine not launched'));
+  }
+
+  fill(_target: string, _value: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.fill: engine not launched'));
+  }
+
+  hover(_target: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.hover: engine not launched'));
+  }
+
+  scroll(_target?: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.scroll: engine not launched'));
+  }
+
+  select(_target: string, _value: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.select: engine not launched'));
+  }
+
+  waitFor(_condition: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.waitFor: engine not launched'));
+  }
+
+  press(_key: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.press: engine not launched'));
+  }
+
+  screenshot(): Promise<Buffer> {
+    return Promise.reject(new Error('ChromeEngine.screenshot: engine not launched'));
+  }
+
+  getPageSource(): Promise<string> {
+    return Promise.reject(new Error('ChromeEngine.getPageSource: engine not launched'));
+  }
+
+  getPageUrl(): string {
+    return this.currentUrl;
+  }
+
+  runA11yCheck(): Promise<A11yIssue[]> {
+    return Promise.reject(new Error('ChromeEngine.runA11yCheck: engine not launched'));
+  }
+
+  close(): Promise<void> {
+    return Promise.resolve();
+  }
+}

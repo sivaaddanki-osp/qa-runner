@@ -1,0 +1,120 @@
+import Handlebars from 'handlebars';
+import { readFileSync, writeFileSync } from 'fs';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+import type { RunReport, AnomalyReport, A11yIssue, RegressionDiff } from '../types.js';
+
+interface MatrixCell {
+  status: string;
+  statusLabel: string;
+}
+
+interface MatrixRow {
+  testName: string;
+  cells: MatrixCell[];
+}
+
+interface SuiteResultView {
+  routeId: string;
+  route: string;
+  name: string;
+  passed: number;
+  total: number;
+  duration: string;
+  allPassed: boolean;
+  results: RunReport['suites'][number]['results'];
+}
+
+interface ReportViewModel {
+  runId: string;
+  timestamp: string;
+  engine: string;
+  deviceCount: number;
+  totalTests: number;
+  totalPassed: number;
+  totalFailed: number;
+  totalAnomalies: number;
+  duration: string;
+  anomalies: AnomalyReport[];
+  a11yIssues: A11yIssue[];
+  regressionDiffs: RegressionDiff[];
+  hasRegressions: boolean;
+  hasA11y: boolean;
+  deviceNames: string[];
+  matrixRows: MatrixRow[];
+  suiteResults: SuiteResultView[];
+}
+
+function buildViewModel(report: RunReport): ReportViewModel {
+  const allAnomalies: AnomalyReport[] = [];
+  const allA11y: A11yIssue[] = [];
+  const deviceNames = report.devices.map((d) => d.name);
+
+  // Build device matrix: testName → device → status
+  const matrixMap = new Map<string, Map<string, string>>();
+
+  const suiteResults: SuiteResultView[] = report.suites.map((suite, idx) => {
+    let passed = 0;
+    for (const result of suite.results) {
+      if (result.status === 'pass') passed += 1;
+      allAnomalies.push(...result.anomalies);
+      if (result.a11yIssues) allA11y.push(...result.a11yIssues);
+
+      if (!matrixMap.has(result.test.name)) {
+        matrixMap.set(result.test.name, new Map());
+      }
+      matrixMap.get(result.test.name)?.set(result.device.name, result.status);
+    }
+
+    return {
+      routeId: String(idx),
+      route: suite.suite.route,
+      name: suite.suite.name,
+      passed,
+      total: suite.results.length,
+      duration: (suite.duration / 1000).toFixed(1),
+      allPassed: passed === suite.results.length,
+      results: suite.results,
+    };
+  });
+
+  const matrixRows: MatrixRow[] = Array.from(matrixMap.entries()).map(([testName, deviceMap]) => ({
+    testName,
+    cells: deviceNames.map((name) => {
+      const status = deviceMap.get(name) ?? 'skip';
+      let statusLabel: string;
+      if (status === 'pass') statusLabel = '✓';
+      else if (status === 'fail') statusLabel = '✗';
+      else statusLabel = '—';
+      return { status, statusLabel };
+    }),
+  }));
+
+  return {
+    runId: report.runId,
+    timestamp: report.timestamp,
+    engine: report.engine,
+    deviceCount: report.devices.length,
+    totalTests: report.totalPassed + report.totalFailed + report.totalSkipped,
+    totalPassed: report.totalPassed,
+    totalFailed: report.totalFailed,
+    totalAnomalies: allAnomalies.length,
+    duration: (report.duration / 1000).toFixed(1),
+    anomalies: allAnomalies,
+    a11yIssues: allA11y,
+    regressionDiffs: report.suites.flatMap((s) => s.regressionDiffs),
+    hasRegressions: report.suites.some((s) => s.regressionDiffs.length > 0),
+    hasA11y: allA11y.length > 0,
+    deviceNames,
+    matrixRows,
+    suiteResults,
+  };
+}
+
+export function generateHtmlReport(report: RunReport, outputPath: string): void {
+  const templateDir = join(dirname(fileURLToPath(import.meta.url)), '../../templates');
+  const templateSource = readFileSync(join(templateDir, 'report.html.hbs'), 'utf-8');
+  const template = Handlebars.compile(templateSource);
+  const html = template(buildViewModel(report));
+  writeFileSync(outputPath, html, 'utf-8');
+}

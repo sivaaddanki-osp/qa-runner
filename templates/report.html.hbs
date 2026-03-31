@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QA Report — {{runId}}</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0f1117; color: #e2e8f0; min-height: 100vh; display: flex; }
+    a { color: #63b3ed; text-decoration: none; }
+
+    /* Layout */
+    .sidebar { width: 260px; min-height: 100vh; background: #1a1d2e; border-right: 1px solid #2d3748; padding: 1.5rem 0; position: fixed; top: 0; left: 0; overflow-y: auto; }
+    .main { margin-left: 260px; padding: 2rem; flex: 1; }
+
+    /* Sidebar */
+    .sidebar-logo { padding: 0 1.5rem 1.5rem; border-bottom: 1px solid #2d3748; }
+    .sidebar-logo h1 { font-size: 1.1rem; font-weight: 700; color: #fff; }
+    .sidebar-logo .run-id { font-size: 0.7rem; color: #718096; margin-top: 0.25rem; word-break: break-all; }
+    .sidebar-nav { padding: 1rem 0; }
+    .nav-section { padding: 0.5rem 1.5rem; font-size: 0.7rem; font-weight: 600; color: #4a5568; text-transform: uppercase; letter-spacing: 0.08em; }
+    .nav-item { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 1.5rem; font-size: 0.85rem; cursor: pointer; transition: background 0.15s; }
+    .nav-item:hover { background: #2d3748; }
+    .nav-item.active { background: #2d3748; border-left: 3px solid #63b3ed; }
+    .nav-badge { margin-left: auto; font-size: 0.7rem; padding: 0.1rem 0.4rem; border-radius: 9999px; font-weight: 600; }
+    .badge-pass { background: #1c4532; color: #68d391; }
+    .badge-fail { background: #742a2a; color: #fc8181; }
+
+    /* Summary cards */
+    .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
+    .card { background: #1a1d2e; border: 1px solid #2d3748; border-radius: 8px; padding: 1.25rem; }
+    .card-label { font-size: 0.75rem; color: #718096; text-transform: uppercase; letter-spacing: 0.06em; }
+    .card-value { font-size: 2rem; font-weight: 700; margin-top: 0.25rem; }
+    .card-value.pass { color: #68d391; }
+    .card-value.fail { color: #fc8181; }
+    .card-value.neutral { color: #e2e8f0; }
+    .card-value.warn { color: #f6e05e; }
+
+    /* Section headers */
+    .section { margin-bottom: 2.5rem; }
+    .section-title { font-size: 1.1rem; font-weight: 600; color: #fff; margin-bottom: 1rem; padding-bottom: 0.5rem; border-bottom: 1px solid #2d3748; }
+    .route-label { display: inline-block; font-size: 0.7rem; background: #2d3748; color: #a0aec0; padding: 0.15rem 0.5rem; border-radius: 4px; margin-right: 0.5rem; font-family: monospace; }
+
+    /* Test result cards */
+    .test-card { background: #1a1d2e; border: 1px solid #2d3748; border-radius: 8px; margin-bottom: 1rem; overflow: hidden; }
+    .test-header { display: flex; align-items: center; gap: 0.75rem; padding: 0.875rem 1.25rem; cursor: pointer; }
+    .test-header:hover { background: #202436; }
+    .status-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+    .status-dot.pass { background: #68d391; }
+    .status-dot.fail { background: #fc8181; }
+    .status-dot.skip { background: #718096; }
+    .test-name { font-weight: 500; flex: 1; }
+    .test-meta { font-size: 0.75rem; color: #718096; display: flex; gap: 1rem; }
+    .test-body { border-top: 1px solid #2d3748; padding: 1rem 1.25rem; display: none; }
+    .test-body.open { display: block; }
+
+    /* Steps table */
+    .steps-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    .steps-table th { text-align: left; padding: 0.5rem 0.75rem; color: #718096; font-weight: 500; border-bottom: 1px solid #2d3748; }
+    .steps-table td { padding: 0.5rem 0.75rem; border-bottom: 1px solid #1e2233; vertical-align: top; }
+    .step-status { display: inline-block; font-size: 0.7rem; font-weight: 600; padding: 0.15rem 0.5rem; border-radius: 4px; }
+    .step-status.pass { background: #1c4532; color: #68d391; }
+    .step-status.fail { background: #742a2a; color: #fc8181; }
+    .step-status.skip { background: #2d3748; color: #a0aec0; }
+    .step-explanation { color: #a0aec0; margin-top: 0.25rem; font-size: 0.78rem; }
+    .thumb { width: 60px; height: 40px; object-fit: cover; border-radius: 4px; cursor: pointer; border: 1px solid #2d3748; }
+
+    /* Device matrix */
+    .matrix-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    .matrix-table th, .matrix-table td { padding: 0.6rem 1rem; border: 1px solid #2d3748; text-align: center; }
+    .matrix-table th { background: #1a1d2e; color: #a0aec0; }
+    .matrix-cell.pass { color: #68d391; font-weight: 600; }
+    .matrix-cell.fail { color: #fc8181; font-weight: 600; }
+    .matrix-cell.skip { color: #718096; }
+
+    /* Anomaly gallery */
+    .anomaly-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; }
+    .anomaly-card { background: #1a1d2e; border: 1px solid #742a2a; border-radius: 8px; overflow: hidden; }
+    .anomaly-screenshot { width: 100%; height: 160px; object-fit: cover; display: block; }
+    .anomaly-info { padding: 0.875rem; }
+    .anomaly-severity { display: inline-block; font-size: 0.7rem; font-weight: 600; padding: 0.15rem 0.5rem; border-radius: 4px; margin-bottom: 0.5rem; }
+    .severity-high { background: #742a2a; color: #fc8181; }
+    .severity-medium { background: #744210; color: #f6ad55; }
+    .severity-low { background: #2d3748; color: #a0aec0; }
+    .anomaly-desc { font-size: 0.82rem; color: #e2e8f0; margin-bottom: 0.5rem; }
+    .anomaly-fix { font-size: 0.78rem; color: #718096; font-style: italic; }
+    .anomaly-step { font-size: 0.72rem; color: #4a5568; margin-top: 0.5rem; font-family: monospace; }
+
+    /* Lightbox */
+    .lightbox { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.85); z-index: 1000; align-items: center; justify-content: center; }
+    .lightbox.open { display: flex; }
+    .lightbox img { max-width: 90vw; max-height: 90vh; border-radius: 8px; }
+    .lightbox-close { position: absolute; top: 1rem; right: 1.5rem; font-size: 2rem; color: #fff; cursor: pointer; }
+
+    /* Regression diffs */
+    .diff-card { background: #1a1d2e; border: 1px solid #2d3748; border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
+    .diff-images { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.75rem; margin-top: 0.75rem; }
+    .diff-images img { width: 100%; border-radius: 4px; border: 1px solid #2d3748; }
+    .diff-label { font-size: 0.72rem; color: #718096; text-align: center; margin-top: 0.25rem; }
+    .diff-percent { font-size: 1.4rem; font-weight: 700; color: #f6ad55; }
+
+    /* A11y */
+    .a11y-item { background: #1a1d2e; border: 1px solid #2d3748; border-radius: 6px; padding: 0.875rem; margin-bottom: 0.75rem; }
+    .a11y-impact { display: inline-block; font-size: 0.7rem; font-weight: 600; padding: 0.15rem 0.5rem; border-radius: 4px; margin-right: 0.5rem; }
+    .impact-critical { background: #742a2a; color: #fc8181; }
+    .impact-serious { background: #744210; color: #f6ad55; }
+    .impact-moderate { background: #44337a; color: #d6bcfa; }
+    .impact-minor { background: #2d3748; color: #a0aec0; }
+    .a11y-code { font-size: 0.72rem; font-family: monospace; color: #68d391; background: #0f1117; padding: 0.25rem 0.5rem; border-radius: 4px; margin-top: 0.5rem; overflow-x: auto; }
+
+    .empty-state { color: #4a5568; font-style: italic; padding: 1rem 0; }
+  </style>
+</head>
+<body>
+
+<aside class="sidebar">
+  <div class="sidebar-logo">
+    <h1>qa-runner</h1>
+    <div class="run-id">{{timestamp}}</div>
+    <div class="run-id">{{engine}} · {{deviceCount}} device(s)</div>
+  </div>
+  <nav class="sidebar-nav">
+    <div class="nav-section">Overview</div>
+    <div class="nav-item active" onclick="showSection('summary', this)">Summary</div>
+    <div class="nav-item" onclick="showSection('anomalies', this)">Anomaly Gallery</div>
+    {{#if hasRegressions}}<div class="nav-item" onclick="showSection('regressions', this)">Regression Diffs</div>{{/if}}
+    {{#if hasA11y}}<div class="nav-item" onclick="showSection('a11y', this)">Accessibility</div>{{/if}}
+    <div class="nav-item" onclick="showSection('matrix', this)">Device Matrix</div>
+    <div class="nav-section" style="margin-top:1rem">Routes</div>
+    {{#each suiteResults}}
+    <div class="nav-item" onclick="showSection('route-{{routeId}}', this)">
+      {{route}}
+      <span class="nav-badge {{#if allPassed}}badge-pass{{else}}badge-fail{{/if}}">
+        {{passed}}/{{total}}
+      </span>
+    </div>
+    {{/each}}
+  </nav>
+</aside>
+
+<main class="main">
+
+  <!-- Summary -->
+  <section id="section-summary" class="section">
+    <div class="section-title">Run Summary</div>
+    <div class="summary-grid">
+      <div class="card"><div class="card-label">Total Tests</div><div class="card-value neutral">{{totalTests}}</div></div>
+      <div class="card"><div class="card-label">Passed</div><div class="card-value pass">{{totalPassed}}</div></div>
+      <div class="card"><div class="card-label">Failed</div><div class="card-value fail">{{totalFailed}}</div></div>
+      <div class="card"><div class="card-label">Anomalies</div><div class="card-value warn">{{totalAnomalies}}</div></div>
+      <div class="card"><div class="card-label">Duration</div><div class="card-value neutral">{{duration}}s</div></div>
+    </div>
+  </section>
+
+  <!-- Anomaly Gallery -->
+  <section id="section-anomalies" class="section" style="display:none">
+    <div class="section-title">Anomaly Gallery</div>
+    {{#if anomalies.length}}
+    <div class="anomaly-grid">
+      {{#each anomalies}}
+      <div class="anomaly-card">
+        <img class="anomaly-screenshot" src="data:image/png;base64,{{screenshotBase64}}" alt="anomaly" onclick="openLightbox(this.src)" />
+        <div class="anomaly-info">
+          <span class="anomaly-severity severity-{{severity}}">{{severity}}</span>
+          <div class="anomaly-desc">{{description}}</div>
+          {{#if suggestedFix}}<div class="anomaly-fix">Fix: {{suggestedFix}}</div>{{/if}}
+          <div class="anomaly-step">{{stepRaw}}</div>
+        </div>
+      </div>
+      {{/each}}
+    </div>
+    {{else}}
+    <div class="empty-state">No anomalies detected.</div>
+    {{/if}}
+  </section>
+
+  <!-- Regression Diffs -->
+  {{#if hasRegressions}}
+  <section id="section-regressions" class="section" style="display:none">
+    <div class="section-title">Regression Diffs</div>
+    {{#each regressionDiffs}}
+    <div class="diff-card">
+      <div>{{screenshotName}} — <span class="diff-percent">{{diffPercent}}%</span> changed ({{diffPixels}} px)</div>
+      <div class="diff-images">
+        <div><img src="{{baselinePath}}" /><div class="diff-label">Baseline</div></div>
+        <div><img src="{{diffPath}}" /><div class="diff-label">Diff</div></div>
+        <div><img src="{{currentPath}}" /><div class="diff-label">Current</div></div>
+      </div>
+    </div>
+    {{/each}}
+  </section>
+  {{/if}}
+
+  <!-- Accessibility -->
+  {{#if hasA11y}}
+  <section id="section-a11y" class="section" style="display:none">
+    <div class="section-title">Accessibility Issues</div>
+    {{#each a11yIssues}}
+    <div class="a11y-item">
+      <span class="a11y-impact impact-{{impact}}">{{impact}}</span>
+      <strong>{{id}}</strong> — {{description}}
+      {{#each nodes}}<div class="a11y-code">{{this}}</div>{{/each}}
+      <div style="margin-top:0.5rem"><a href="{{helpUrl}}" target="_blank">Learn more →</a></div>
+    </div>
+    {{/each}}
+  </section>
+  {{/if}}
+
+  <!-- Device Matrix -->
+  <section id="section-matrix" class="section" style="display:none">
+    <div class="section-title">Device Matrix</div>
+    <table class="matrix-table">
+      <thead>
+        <tr>
+          <th>Test</th>
+          {{#each deviceNames}}<th>{{this}}</th>{{/each}}
+        </tr>
+      </thead>
+      <tbody>
+        {{#each matrixRows}}
+        <tr>
+          <td>{{testName}}</td>
+          {{#each cells}}
+          <td class="matrix-cell {{status}}">{{statusLabel}}</td>
+          {{/each}}
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </section>
+
+  <!-- Per-route test results -->
+  {{#each suiteResults}}
+  <section id="section-route-{{routeId}}" class="section" style="display:none">
+    <div class="section-title">
+      <span class="route-label">{{route}}</span>
+      {{name}}
+      <span style="float:right;font-size:0.8rem;color:#718096">{{passed}}/{{total}} passed · {{duration}}s</span>
+    </div>
+
+    {{#each results}}
+    <div class="test-card">
+      <div class="test-header" onclick="toggleTest(this)">
+        <div class="status-dot {{status}}"></div>
+        <div class="test-name">{{test.name}}</div>
+        <div class="test-meta">
+          <span>{{device.name}}</span>
+          <span>{{duration}}ms</span>
+          {{#if anomalies.length}}<span style="color:#f6ad55">⚠ {{anomalies.length}} anomalies</span>{{/if}}
+        </div>
+      </div>
+      <div class="test-body">
+        <table class="steps-table">
+          <thead><tr><th>Step</th><th>Status</th><th>Duration</th><th>Screenshot</th></tr></thead>
+          <tbody>
+            {{#each steps}}
+            <tr>
+              <td>
+                {{step.raw}}
+                {{#if claudeExplanation}}<div class="step-explanation">{{claudeExplanation}}</div>{{/if}}
+                {{#if error}}<div class="step-explanation" style="color:#fc8181">{{error}}</div>{{/if}}
+              </td>
+              <td><span class="step-status {{status}}">{{status}}</span></td>
+              <td>{{duration}}ms</td>
+              <td>{{#if screenshotBase64}}<img class="thumb" src="data:image/png;base64,{{screenshotBase64}}" onclick="openLightbox(this.src)" />{{/if}}</td>
+            </tr>
+            {{/each}}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {{/each}}
+  </section>
+  {{/each}}
+
+</main>
+
+<!-- Lightbox -->
+<div class="lightbox" id="lightbox" onclick="closeLightbox()">
+  <span class="lightbox-close">×</span>
+  <img id="lightbox-img" src="" alt="screenshot" />
+</div>
+
+<script>
+  function showSection(id, el) {
+    document.querySelectorAll('.section').forEach(s => s.style.display = 'none');
+    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+    const target = document.getElementById('section-' + id);
+    if (target) target.style.display = 'block';
+    if (el) el.classList.add('active');
+  }
+  function toggleTest(header) {
+    const body = header.nextElementSibling;
+    body.classList.toggle('open');
+  }
+  function openLightbox(src) {
+    document.getElementById('lightbox-img').src = src;
+    document.getElementById('lightbox').classList.add('open');
+  }
+  function closeLightbox() {
+    document.getElementById('lightbox').classList.remove('open');
+  }
+  // Show summary by default
+  document.getElementById('section-summary').style.display = 'block';
+</script>
+</body>
+</html>

@@ -1,0 +1,95 @@
+USE CASE REPORT: qa-runner
+QA That Grows With You
+
+
+IDEA TITLE
+
+QA That Grows With You — a tool that gives teams without a QA function a professional starting point, and gives teams that already have one a force multiplier, so quality keeps pace with the speed of shipping.
+
+
+PROBLEM / OPPORTUNITY
+
+Not every team is at the same stage. Some are shipping fast with no dedicated QA function, relying on developers to catch their own bugs. Others have a QA engineer but find that manual testing cannot keep up with release frequency. Both share the same tension: the demand for quality verification grows faster than the capacity to do it.
+
+Common symptoms across both situations:
+
+Regression testing happens manually, if at all, creating pressure right before releases. Visual and layout bugs go undetected because unit tests cannot see what a user actually sees. Multi-device coverage is limited to whatever device is nearby. Accessibility testing requires specialist knowledge and rarely makes it into a regular workflow. Test suites become stale — written once, broken by the next sprint's UI changes, then abandoned. Even experienced QA engineers spend a disproportionate amount of time maintaining brittle automation scripts instead of doing work that requires human judgement.
+
+Existing tools were built for full-time test engineers. No-code recorders are brittle. Manual testing does not scale. Paid QA platforms carry significant cost and onboarding overhead. The gap is not about effort — the right tool has not existed to make visual testing something any team member can participate in.
+
+
+PROPOSED AI SOLUTION
+
+qa-runner is a CLI tool that turns plain-English test descriptions into fully automated, AI-evaluated browser tests. Tests are written as Markdown files and the tool handles execution, evaluation, and reporting.
+
+A test looks like this:
+
+  Navigate to /products
+  Click: Add to Cart
+  Click: Checkout
+  Fill email: test@example.com
+  Click: Place Order
+  Assert: Order confirmation visible
+  Screenshot: order-complete
+
+When run, the tool launches a real browser via Playwright, executes every step, takes a screenshot after each one, and sends each screenshot with the step description to Claude. Claude evaluates whether the assertion holds, flags any visual anomalies it notices, and explains its reasoning in plain English. The output is a self-contained HTML report with screenshots, AI explanations, a device matrix, and accessibility findings.
+
+Key capabilities:
+
+No code required — tests are plain English, so product managers, designers, and developers can all write them. Claude reads screenshots visually so there are no CSS selectors to maintain when the UI changes. Desktop, mobile, and tablet profiles run in a single command. Pixel-level baseline comparison catches visual regressions on every PR. A single assertion line triggers a full WCAG AA accessibility audit via axe-core. Claude explains failures in plain English and suggests corrected steps when something breaks.
+
+Self-Healing: The biggest reason test suites are abandoned is maintenance cost. When a step fails, Claude analyses the screenshot and suggests an updated step that matches what is actually on the page — for example, changing "Click: Sign Up Button" to "Click: Create Account" because the label changed in the last sprint. The fix can be written back to the file automatically.
+
+
+WHAT WOULD SUCCESS LOOK LIKE
+
+For a team without a dedicated QA function:
+
+Before: roughly 4 bugs per sprint reaching production, 3 to 4 hours of manual pre-release testing per developer, near-zero mobile and accessibility coverage, low confidence on release day.
+
+After 30 days: a smoke test file covering the 10 most critical user journeys running on every pull request, mobile coverage added in under an hour, a regression suite catching visual changes before merge. Target outcomes — production regressions reduced by 60 to 80 percent, pre-release manual testing under 30 minutes, time to write a new test under 10 minutes for any team member, zero WCAG AA critical violations in production.
+
+For a team with an existing QA engineer:
+
+Before: manually testing 3 to 5 features per sprint, regression coverage running weekly at best, 30 to 40 percent of QA time consumed by script maintenance.
+
+After: QA engineer authors plain-English test files instead of Playwright or Cypress scripts, full regression suite runs nightly and on every PR automatically, QA time shifts toward exploratory testing and edge case design, coverage increases 3 to 5x without changing team size.
+
+Shared markers of success: every pull request gets a visual quality signal before merging, release day confidence is based on a report rather than a gut feeling, and writing a test for a new feature becomes part of the definition of done.
+
+
+IMPACT AND VALUE
+
+Each production bug costs an average of 4 to 8 hours to triage, reproduce, fix, and verify. At a blended engineering rate of $60 per hour, a single regression costs $240 to $480. Preventing 5 to 10 regressions per month makes the tooling pay for itself many times over.
+
+Cost comparison:
+
+Cypress or Playwright self-managed: $0 upfront but 1 to 2 engineering days per month in maintenance, high ongoing burden. Paid QA automation platforms: $10,000 to $40,000 per year. qa-runner with Claude: approximately $600 to $3,600 per year, near-zero maintenance due to self-healing.
+
+For teams with a QA engineer, the value is time. When 30 to 40 percent of QA time goes to maintaining automation scripts, that is 30 to 40 percent not spent on exploratory testing, edge case analysis, or the coverage that genuinely requires human judgement. qa-runner shifts that time back.
+
+On accessibility: WCAG compliance is an increasing legal requirement in the US, EU, and UK. A single accessibility-related lawsuit can cost $25,000 to $100,000 in legal fees before any settlement. Integrating accessibility checks into every test run means issues are caught during development, when they are cheapest to fix.
+
+Time to first value: install and set up takes about 10 minutes, generating initial tests from an existing URL takes 5 minutes, reviewing and customising takes 20 to 30 minutes, adding to CI takes 15 minutes. A team can go from zero to a running automated test suite in roughly one hour.
+
+
+TECHNOLOGIES USED
+
+Claude (claude-sonnet-4-6) handles visual step evaluation, anomaly detection, self-healing suggestions, and test generation from screenshots. Claude Code CLI is used as the API transport via subprocess, so no separate API key configuration is required.
+
+Playwright with Chromium drives the browser — navigation, interaction, screenshot capture, and network emulation. axe-core provides WCAG 2.1 AA accessibility auditing injected into live pages.
+
+pixelmatch and pngjs handle pixel-level screenshot comparison and diff overlay generation for regression detection.
+
+gray-matter and js-yaml parse the Markdown test files and suite configuration. Handlebars generates the self-contained HTML reports. commander handles the CLI interface with run, generate, and record commands. chokidar powers the file-watching continuous mode. axios sends Slack and Teams webhook notifications.
+
+The tool has no backend, no database, and no cloud dependency. Every run is self-contained — the browser runs locally, Claude is invoked as a subprocess, and the output is a single portable HTML file. It works identically on a developer laptop, a GitHub Actions runner, or any private CI server with nothing to provision or maintain.
+
+
+SUMMARY
+
+qa-runner meets teams where they are. For teams without a QA function it provides an immediate path to automated regression and visual testing. For teams that do have a QA engineer it removes the maintenance overhead that consumes their time and scales coverage without scaling headcount. In both cases the goal is the same: make quality a continuous part of development, not a bottleneck at the end of it.
+
+
+Tool: qa-runner v0.1.0 — Apache 2.0 License
+Report prepared for internal evaluation and stakeholder review.

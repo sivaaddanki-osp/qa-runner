@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Test run output
+.qa-output/
+qa-report.html
+qa-report.json
+*.qa-report.html
+*.qa-report.json
+
+# Screenshots and diffs
+screenshots/
+baseline/
+diffs/
+
+# Auth cache
+*.auth.json
+cookies.json
+
+# Test files with hardcoded credentials
+qa.md
+*.local.qa.md
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
