@@ -41,6 +41,7 @@ export interface SuiteConfig {
   network?: NetworkProfile;
   tags?: string[];
   devices?: string[];
+  description?: string;
 }
 
 export interface GlobalConfig {
@@ -78,11 +79,18 @@ export interface TestSuite {
   tests: TestCase[];
 }
 
+export interface UISnapshot {
+  url: string;
+  title: string;
+  ariaTree: string;
+}
+
 export interface StepResult {
   step: TestStep;
   status: TestStatus;
   screenshotPath?: string;
   screenshotBase64?: string;
+  ariaSnapshot?: string;
   error?: string;
   duration: number;
   claudeExplanation?: string;
@@ -166,4 +174,6 @@ export interface CLIOptions {
   abUrl?: string;
   headless: boolean;
   disableCors: boolean;
+  visual: boolean;
+  heal: boolean;
 }

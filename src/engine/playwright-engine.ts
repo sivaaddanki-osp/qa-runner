@@ -7,7 +7,7 @@ import {
   type BrowserContextOptions,
 } from '@playwright/test';
 import type { IBrowserEngine } from './interface.js';
-import type { DeviceProfile, NetworkProfile, A11yIssue } from '../types.js';
+import type { DeviceProfile, NetworkProfile, A11yIssue, UISnapshot } from '../types.js';
 
 interface NetworkCondition {
   downloadThroughput: number;
@@ -73,7 +73,12 @@ export class PlaywrightEngine implements IBrowserEngine {
 
   private page: Page | null = null;
 
-  async launch(device: DeviceProfile, network?: NetworkProfile, headless = true, disableCors = false): Promise<void> {
+  async launch(
+    device: DeviceProfile,
+    network?: NetworkProfile,
+    headless = true,
+    disableCors = false,
+  ): Promise<void> {
     const args = disableCors ? ['--disable-web-security', '--disable-site-isolation-trials'] : [];
     this.browser = await chromium.launch({ headless, slowMo: headless ? 0 : 300, args });
 
@@ -116,10 +121,18 @@ export class PlaywrightEngine implements IBrowserEngine {
   async navigate(url: string): Promise<void> {
     const page = this.getPage();
     process.stdout.write(`  [navigate] → ${url}\n`);
-    await page.goto(url, { waitUntil: 'networkidle', timeout: 30000 });
-    await page.waitForFunction(() => document.body && document.body.children.length > 0, {
-      timeout: 10000,
-    });
+    await page.goto(url, { waitUntil: 'load', timeout: 30000 });
+    // Wait for SPA frameworks (React/Vue/etc.) to render meaningful content beyond the shell div
+    await page.waitForFunction(
+      () => {
+        const { body } = document;
+        if (!body) return false;
+        const spa = body.querySelector('#root, #app, [data-reactroot]');
+        if (spa) return spa.children.length > 0;
+        return body.children.length > 0 && body.innerHTML.length > 200;
+      },
+      { timeout: 10000 },
+    );
     process.stdout.write(`  [navigate] landed on ${page.url()}\n`);
   }
 
@@ -216,6 +229,15 @@ export class PlaywrightEngine implements IBrowserEngine {
 
   getPageUrl(): string {
     return this.getPage().url();
+  }
+
+  async getAriaSnapshot(): Promise<UISnapshot> {
+    const page = this.getPage();
+    const [ariaTree, title] = await Promise.all([
+      page.locator('body').ariaSnapshot(),
+      page.title(),
+    ]);
+    return { url: page.url(), title, ariaTree };
   }
 
   async runA11yCheck(): Promise<A11yIssue[]> {

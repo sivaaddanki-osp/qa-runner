@@ -34,14 +34,16 @@ function loadEnvFile(envPath: string): void {
   const lines = readFileSync(envPath, 'utf-8').replace(/\r\n/g, '\n').split('\n');
   for (const line of lines) {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
-    if (eq === -1) continue;
-    const key = trimmed.slice(0, eq).trim();
-    const raw = trimmed.slice(eq + 1).trim();
-    // Strip surrounding quotes so passwords with ! and spaces work as-is
-    const value = raw.replace(/^(['"])(.*)\1$/, '$2');
-    process.env[key] = value;
+    if (trimmed && !trimmed.startsWith('#')) {
+      const eq = trimmed.indexOf('=');
+      if (eq !== -1) {
+        const key = trimmed.slice(0, eq).trim();
+        const raw = trimmed.slice(eq + 1).trim();
+        // Strip surrounding quotes so passwords with ! and spaces work as-is
+        const value = raw.replace(/^(['"])(.*)\1$/, '$2');
+        process.env[key] = value;
+      }
+    }
   }
 }
 
@@ -54,10 +56,12 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
   mkdirSync(screenshotDir, { recursive: true });
 
   const { suites } = resolveInput(input, options.route, options.tag);
-  process.stdout.write(`  Found ${suites.length} suite(s), ${suites.reduce((n, s) => n + s.tests.length, 0)} test(s)\n`);
+  process.stdout.write(
+    `  Found ${suites.length} suite(s), ${suites.reduce((n, s) => n + s.tests.length, 0)} test(s)\n`,
+  );
   const devices = resolveDevices(options.devices, options.device);
 
-  const claudeRunner = new ClaudeRunner(screenshotDir);
+  const claudeRunner = new ClaudeRunner(screenshotDir, options.visual, options.heal);
   const suiteResults: SuiteResult[] = [];
 
   for (const suite of suites) {
@@ -79,13 +83,19 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
         const depFailed = test.dependsOn && !passedTests.has(test.dependsOn);
 
         if (depFailed) {
-          process.stdout.write(`  — [${device.name}] ${test.name} (skipped — ${test.dependsOn} did not pass)\n`);
+          process.stdout.write(
+            `  — [${device.name}] ${test.name} (skipped — ${test.dependsOn} did not pass)\n`,
+          );
           results.push({ test, device, status: 'skip', steps: [], duration: 0, anomalies: [] });
-          continue;
-        }
-
-        if (deviceAllowed) {
-          const result = await claudeRunner.runTest(test, engine, device, baseUrl);
+        } else if (deviceAllowed) {
+          process.stdout.write(`  » [${device.name}] ${test.name}\n`);
+          const result = await claudeRunner.runTest(
+            test,
+            engine,
+            device,
+            baseUrl,
+            suite.config.description,
+          );
           if (result.status === 'pass') passedTests.add(test.name);
 
           const needsA11y = test.steps.some(

@@ -1,0 +1,944 @@
+'use client';
+
+import { useState, useCallback, useRef, useEffect, useMemo, type MouseEvent } from 'react';
+import RunPanel from './RunPanel';
+import LiveLog from './LiveLog';
+import TestCard from './TestCard';
+import ProgressBar from './ProgressBar';
+import ScreenshotModal from './ScreenshotModal';
+import FilterTabs from './FilterTabs';
+import AIGeneratorModal from './AIGeneratorModal';
+import type { SSEEvent, RunOptions, RunReport, TestResult, LogLine } from '@/types/qa-runner';
+import type { HistoryEntry } from '@/app/api/run/history/route';
+
+type RunStatus = 'idle' | 'running' | 'done' | 'error';
+type TestStatus = 'pass' | 'fail' | 'skip' | 'running' | 'pending';
+type RecStatus = 'idle' | 'recording' | 'done';
+type Filter = 'all' | 'pass' | 'fail' | 'skip';
+
+interface LiveStep { raw: string; failed: boolean }
+
+interface TestState {
+  status: TestStatus;
+  device: string;
+  durationMs?: number;
+  result?: TestResult;
+  healSuggestion?: { originalStep: string; healedStep: string; explanation: string };
+  liveSteps?: LiveStep[];
+}
+
+interface RecStep { id: string; text: string }
+
+const TYPE_COLORS: Record<string, string> = {
+  navigate: 'bg-sky-900/60 text-sky-300 border-sky-700/50',
+  click:    'bg-violet-900/60 text-accent border-violet-700/50',
+  fill:     'bg-blue-900/60 text-blue-300 border-blue-700/50',
+  assert:   'bg-green-900/60 text-success border-success/50/50',
+  screenshot:'bg-surface-2 text-fg-muted border-border-strong',
+  step:     'bg-surface-2 text-fg-subtle border-border-strong',
+};
+
+function recStepType(text: string): string {
+  const t = text.toLowerCase();
+  if (t.includes('navigate')) return 'navigate';
+  if (t.includes('click')) return 'click';
+  if (t.includes('fill')) return 'fill';
+  if (t.includes('assert')) return 'assert';
+  if (t.includes('screenshot')) return 'screenshot';
+  return 'step';
+}
+
+function nowTs(): string {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')}.${String(d.getMilliseconds()).padStart(3,'0')}`;
+}
+
+function relativeTime(ts: number): string {
+  const s = Math.floor((Date.now() - ts) / 1000);
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s/60)}m ago`;
+  if (s < 86400) return `${Math.floor(s/3600)}h ago`;
+  return `${Math.floor(s/86400)}d ago`;
+}
+
+export default function RunPage() {
+  // ── run state ──────────────────────────────────────────────────────────────
+  const [runStatus, setRunStatus] = useState<RunStatus>('idle');
+  const [runId, setRunId] = useState<string | null>(null);
+  const [filePath, setFilePath] = useState('qa.md');
+  const [logLines, setLogLines] = useState<LogLine[]>([]);
+  const [tests, setTests] = useState<Map<string, TestState>>(new Map());
+  const [totals, setTotals] = useState({ passed: 0, failed: 0, skipped: 0, total: 0 });
+  const [watchMode, setWatchMode] = useState(false);
+  const [modalUrl, setModalUrl] = useState<string | null>(null);
+  const [filterStatus, setFilterStatus] = useState<Filter>('all');
+  const [showAIGen, setShowAIGen] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [lastOptions, setLastOptions] = useState<RunOptions | null>(null);
+
+  // refs
+  const esRef = useRef<EventSource | null>(null);
+  const pendingHealRef = useRef<{ originalStep: string; healedStep: string; explanation: string } | null>(null);
+  const currentRunningKeyRef = useRef<string | null>(null);
+
+  // ── recorder state ─────────────────────────────────────────────────────────
+  const [recStatus, setRecStatus] = useState<RecStatus>('idle');
+  const [recUrl, setRecUrl] = useState('http://localhost:3001');
+  const [recDisableCors, setRecDisableCors] = useState(true);
+  const [recSessionId, setRecSessionId] = useState<string | null>(null);
+  const [recSteps, setRecSteps] = useState<RecStep[]>([]);
+  const [recContent, setRecContent] = useState<string | null>(null);
+  const [recSavePath, setRecSavePath] = useState('recorded.qa.md');
+  const [recSaved, setRecSaved] = useState(false);
+  const recEsRef = useRef<EventSource | null>(null);
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [recSaveError, setRecSaveError] = useState<string | null>(null);
+  const [recCopied, setRecCopied] = useState(false);
+  const recStepsRef = useRef<RecStep[]>([]);
+  const recBaseUrlRef = useRef('http://localhost:3001');
+  const [recScreenshotUrl, setRecScreenshotUrl] = useState<string | null>(null);
+  const recImgRef = useRef<HTMLImageElement>(null);
+  const recPollingActiveRef = useRef(false);
+  const recPollingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recSessionIdRef = useRef<string | null>(null);
+
+  // load history on mount
+  useEffect(() => {
+    fetch('/api/run/history').then(r => r.json()).then((d: { history: HistoryEntry[] }) => {
+      setHistory(d.history ?? []);
+    }).catch(() => {});
+  }, []);
+
+  // Poll recorder screenshots while recording
+  useEffect(() => {
+    if (recStatus !== 'recording' || !recSessionId) {
+      if (recPollingIntervalRef.current) {
+        clearInterval(recPollingIntervalRef.current);
+        recPollingIntervalRef.current = null;
+      }
+      return;
+    }
+    const pollOnce = async (): Promise<void> => {
+      if (recPollingActiveRef.current) return;
+      recPollingActiveRef.current = true;
+      try {
+        const res = await fetch('/api/recorder/interact', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: recSessionId, type: 'screenshot' }),
+        });
+        const data = (await res.json()) as { base64?: string };
+        if (data.base64) setRecScreenshotUrl(`data:image/png;base64,${data.base64}`);
+      } catch {
+        // ignore poll failures
+      } finally {
+        recPollingActiveRef.current = false;
+      }
+    };
+    recPollingIntervalRef.current = setInterval(() => {
+      void pollOnce();
+    }, 500);
+    return () => {
+      if (recPollingIntervalRef.current) {
+        clearInterval(recPollingIntervalRef.current);
+        recPollingIntervalRef.current = null;
+      }
+    };
+  }, [recStatus, recSessionId]);
+
+  // flaky test detection
+  const flakyTests = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const entry of history) {
+      for (const tr of entry.testResults ?? []) {
+        if (!map.has(tr.testName)) map.set(tr.testName, new Set());
+        map.get(tr.testName)?.add(tr.status);
+      }
+    }
+    return new Set(
+      Array.from(map.entries())
+        .filter(([, s]) => s.has('pass') && s.has('fail'))
+        .map(([name]) => name)
+    );
+  }, [history]);
+
+  // ── helpers ────────────────────────────────────────────────────────────────
+  const resetState = useCallback(() => {
+    setLogLines([]);
+    setTests(new Map());
+    setTotals({ passed: 0, failed: 0, skipped: 0, total: 0 });
+    currentRunningKeyRef.current = null;
+    pendingHealRef.current = null;
+  }, []);
+
+  const addLog = useCallback((text: string) => {
+    setLogLines(l => [...l, { ts: nowTs(), text }]);
+  }, []);
+
+  const handleEvent = useCallback((event: SSEEvent) => {
+    switch (event.type) {
+      case 'run_start':
+        setTotals(t => ({ ...t, total: event.testCount }));
+        break;
+
+      case 'test_start': {
+        const key = `${event.testName}::${event.device}`;
+        currentRunningKeyRef.current = key;
+        setTests(prev => {
+          const next = new Map(prev);
+          next.set(key, { status: 'running', device: event.device, liveSteps: [] });
+          return next;
+        });
+        break;
+      }
+
+      case 'step_start': {
+        const key = currentRunningKeyRef.current;
+        if (!key) break;
+        const step: LiveStep = { raw: event.stepRaw, failed: false };
+        setTests(prev => {
+          const next = new Map(prev);
+          const entry = next.get(key);
+          if (entry) next.set(key, { ...entry, liveSteps: [...(entry.liveSteps ?? []), step] });
+          return next;
+        });
+        break;
+      }
+
+      case 'step_fail': {
+        const key = currentRunningKeyRef.current;
+        if (!key) break;
+        setTests(prev => {
+          const next = new Map(prev);
+          const entry = next.get(key);
+          if (entry?.liveSteps?.length) {
+            const steps = [...entry.liveSteps];
+            steps[steps.length - 1] = { ...steps[steps.length - 1], failed: true };
+            next.set(key, { ...entry, liveSteps: steps });
+          }
+          return next;
+        });
+        break;
+      }
+
+      case 'self_heal':
+        pendingHealRef.current = {
+          originalStep: event.originalStep,
+          healedStep: event.healedStep,
+          explanation: event.explanation,
+        };
+        break;
+
+      case 'test_result': {
+        currentRunningKeyRef.current = null;
+        const heal = event.status === 'fail' ? pendingHealRef.current : null;
+        if (heal) pendingHealRef.current = null;
+        setTests(prev => {
+          const next = new Map(prev);
+          const key = `${event.testName}::${event.device}`;
+          const existing = next.get(key) ?? { status: 'pending', device: event.device };
+          next.set(key, {
+            ...existing,
+            status: event.status,
+            device: event.device,
+            durationMs: event.durationMs,
+            liveSteps: undefined, // cleared after report loads
+            ...(heal ? { healSuggestion: heal } : {}),
+          });
+          return next;
+        });
+        setTotals(t => ({
+          ...t,
+          passed: t.passed + (event.status === 'pass' ? 1 : 0),
+          failed: t.failed + (event.status === 'fail' ? 1 : 0),
+          skipped: t.skipped + (event.status === 'skip' ? 1 : 0),
+        }));
+        break;
+      }
+
+      case 'run_complete':
+        setRunStatus('done');
+        if (runId) loadReport(runId);
+        break;
+
+      case 'run_error':
+        setRunStatus('error');
+        break;
+
+      case 'watch_trigger':
+        resetState();
+        setRunStatus('running');
+        break;
+
+      default:
+        break;
+    }
+  }, [runId, resetState]);
+
+  async function loadReport(id: string) {
+    try {
+      const res = await fetch(`/api/run/report?runId=${id}`);
+      if (!res.ok) return;
+      const report = await res.json() as RunReport;
+      setTests(prev => {
+        const next = new Map(prev);
+        for (const suite of report.suites) {
+          for (const result of suite.results) {
+            const key = `${result.test.name}::${result.device.name}`;
+            const existing = next.get(key) ?? { status: result.status, device: result.device.name };
+            next.set(key, { ...existing, result, liveSteps: undefined });
+          }
+        }
+        return next;
+      });
+    } catch { /* ignore */ }
+  }
+
+  async function saveHistory(id: string, fp: string, report: { totalPassed: number; totalFailed: number; totalSkipped: number; durationMs: number }, testResults: { testName: string; device: string; status: 'pass' | 'fail' | 'skip' }[]) {
+    const total = report.totalPassed + report.totalFailed + report.totalSkipped;
+    const entry: HistoryEntry = {
+      runId: id,
+      timestamp: Date.now(),
+      filePath: fp,
+      passed: report.totalPassed,
+      failed: report.totalFailed,
+      skipped: report.totalSkipped,
+      total,
+      durationMs: report.durationMs,
+      testResults,
+    };
+    try {
+      await fetch('/api/run/history', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(entry),
+      });
+      setHistory(h => [entry, ...h].slice(0, 50));
+    } catch { /* ignore */ }
+  }
+
+  async function handleStop() {
+    if (!runId) return;
+    esRef.current?.close();
+    await fetch('/api/run/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runId }),
+    });
+    setRunStatus('idle');
+  }
+
+  async function handleHealApprove(testKey: string, original: string, healed: string) {
+    await fetch('/api/heal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filePath, originalStep: original, healedStep: healed }),
+    });
+    setTests(prev => {
+      const next = new Map(prev);
+      const entry = next.get(testKey);
+      if (entry) next.set(testKey, { ...entry, healSuggestion: undefined });
+      return next;
+    });
+  }
+
+  function handleHealReject(testKey: string) {
+    setTests(prev => {
+      const next = new Map(prev);
+      const entry = next.get(testKey);
+      if (entry) next.set(testKey, { ...entry, healSuggestion: undefined });
+      return next;
+    });
+  }
+
+  const handleStartWithLog = useCallback(async (fp: string, options: RunOptions) => {
+    resetState();
+    setFilePath(fp);
+    setRunStatus('running');
+    setLastOptions(options);
+
+    const res = await fetch('/api/run/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filePath: fp, options }),
+    });
+    const { runId: id } = await res.json() as { runId: string };
+    setRunId(id);
+
+    const es = new EventSource(`/api/run/stream?runId=${id}`);
+    esRef.current = es;
+
+    const testResultsBuffer: { testName: string; device: string; status: 'pass' | 'fail' | 'skip' }[] = [];
+    let runCompleteEvent: { totalPassed: number; totalFailed: number; totalSkipped: number; durationMs: number } | null = null;
+
+    es.onmessage = (e) => {
+      const event = JSON.parse(e.data as string) as SSEEvent;
+      handleEvent(event);
+
+      if (event.type === 'test_start') {
+        addLog(`  » [${event.device}] ${event.testName}`);
+      } else if (event.type === 'step_start') {
+        addLog(`    → ${event.stepRaw}`);
+      } else if (event.type === 'claude_response') {
+        addLog(`    [${event.source}] ${event.excerpt}`);
+      } else if (event.type === 'step_fail') {
+        addLog(`    ✗ FAILED: ${event.error}`);
+      } else if (event.type === 'self_heal') {
+        addLog(`  ⚡ Self-heal: "${event.originalStep}" → "${event.healedStep}"`);
+      } else if (event.type === 'test_result') {
+        const icon = event.status === 'pass' ? '✓' : event.status === 'fail' ? '✗' : '—';
+        addLog(`  ${icon} [${event.device}] ${event.testName} (${event.durationMs}ms)`);
+        testResultsBuffer.push({ testName: event.testName, device: event.device, status: event.status });
+      } else if (event.type === 'run_complete') {
+        runCompleteEvent = event;
+        addLog(`\nResults: ${event.totalPassed} passed, ${event.totalFailed} failed, ${event.totalSkipped} skipped`);
+        if (runCompleteEvent) void saveHistory(id, fp, runCompleteEvent, testResultsBuffer);
+      } else if (event.type === 'watch_trigger') {
+        setLogLines([{ ts: nowTs(), text: `[watch] Re-running: ${event.changedFile}` }]);
+      }
+    };
+
+    es.onerror = () => {
+      es.close();
+      setRunStatus(s => s === 'running' ? 'error' : s);
+    };
+  }, [handleEvent, resetState, addLog]);
+
+  function handleRetry(fp: string, opts: RunOptions | null) {
+    void handleStartWithLog(fp, opts ?? { engine: 'playwright', devices: 'desktop', headless: true, disableCors: true, visual: false, heal: true, watch: false, env: '.env' });
+  }
+
+  // ── recorder ───────────────────────────────────────────────────────────────
+  function buildRecContent(currentSteps: RecStep[]): string {
+    const stepLines = currentSteps.map(s => s.text).join('\n');
+    return `---\nsuite: Recorded Session\nbase_url: ${recBaseUrlRef.current}\ntags: [recorded]\n---\n\n## Test: Recorded Flow\npriority: medium\n\n${stepLines}\n- Screenshot: end-state\n`;
+  }
+
+  async function handleRecordStart() {
+    setRecSteps([]);
+    recStepsRef.current = [];
+    setRecContent(null);
+    setRecSaved(false);
+    setRecSaveError(null);
+    setRecScreenshotUrl(null);
+    setRecStatus('recording');
+    recBaseUrlRef.current = recUrl;
+    const res = await fetch('/api/recorder/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseUrl: recUrl, disableCors: recDisableCors }),
+    });
+    const { sessionId: id } = await res.json() as { sessionId: string };
+    setRecSessionId(id);
+    recSessionIdRef.current = id;
+    const es = new EventSource(`/api/recorder/stream?sessionId=${id}`);
+    recEsRef.current = es;
+    es.onmessage = (e) => {
+      const event = JSON.parse(e.data as string) as SSEEvent;
+      if (event.type === 'recorder_step') {
+        const step: RecStep = { id: `${Date.now()}-${Math.random()}`, text: event.stepMarkdown };
+        setRecSteps(s => {
+          const next = [...s, step];
+          recStepsRef.current = next;
+          return next;
+        });
+      } else if (event.type === 'recorder_done') {
+        setRecContent(event.content);
+        setRecStatus('done');
+        es.close();
+      }
+    };
+    es.onerror = () => {
+      es.close();
+      setRecContent(c => c ?? buildRecContent(recStepsRef.current));
+      setRecStatus(s => s === 'recording' ? 'done' : s);
+    };
+  }
+
+  async function handleRecordStop() {
+    if (!recSessionId) return;
+    // Send stop first — bridge emits recorder_done through SSE before exiting
+    await fetch('/api/recorder/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: recSessionId }),
+    });
+    // Fallback: if recorder_done not received within 1.5s, build from steps
+    if (recEsRef.current?.readyState !== EventSource.CLOSED) {
+      setTimeout(() => {
+        recEsRef.current?.close();
+        setRecContent(c => c ?? buildRecContent(recStepsRef.current));
+        setRecStatus(s => s === 'recording' ? 'done' : s);
+      }, 1500);
+    }
+  }
+
+  async function handleRecordSave() {
+    if (!recContent) return;
+    setRecSaveError(null);
+    setRecSaved(false);
+    try {
+      const res = await fetch('/api/files', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: recSavePath, content: recContent }),
+      });
+      if (!res.ok) {
+        const body = await res.json() as { error?: string };
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      setRecSaved(true);
+      setTimeout(() => setRecSaved(false), 3000);
+    } catch (err) {
+      setRecSaveError(String(err));
+    }
+  }
+
+  function handleRecCopy() {
+    if (!recContent) return;
+    const fallback = () => {
+      const el = document.createElement('textarea');
+      el.value = recContent;
+      el.style.cssText = 'position:fixed;opacity:0;top:0;left:0';
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand('copy');
+      document.body.removeChild(el);
+    };
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(recContent).catch(fallback);
+    } else {
+      fallback();
+    }
+    setRecCopied(true);
+    setTimeout(() => setRecCopied(false), 2000);
+  }
+
+  const REC_SPECIAL_KEYS: Record<string, string> = {
+    Enter: 'Enter', Backspace: 'Backspace', Delete: 'Delete', Tab: 'Tab',
+    Escape: 'Escape', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight',
+    ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown',
+    Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+  };
+
+  async function handleRecImgClick(e: MouseEvent<HTMLImageElement>) {
+    const sid = recSessionIdRef.current;
+    if (!sid || !recImgRef.current) return;
+    const rect = recImgRef.current.getBoundingClientRect();
+    const vpX = Math.round(((e.clientX - rect.left) / recImgRef.current.clientWidth) * 1280);
+    const vpY = Math.round(((e.clientY - rect.top) / recImgRef.current.clientHeight) * 800);
+    try {
+      await fetch('/api/recorder/interact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: sid, type: 'click', x: vpX, y: vpY }),
+      });
+      recImgRef.current?.focus();
+    } catch { /* ignore */ }
+  }
+
+  function handleRecKeyDown(e: React.KeyboardEvent<HTMLImageElement>) {
+    const sid = recSessionIdRef.current;
+    if (!sid || recStatus !== 'recording') return;
+    if (e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    if (e.key.length === 1) {
+      void fetch('/api/recorder/interact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: sid, type: 'type', text: e.key }),
+      });
+    } else {
+      const pw = REC_SPECIAL_KEYS[e.key];
+      if (pw) {
+        void fetch('/api/recorder/interact', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId: sid, type: 'key', key: pw }),
+        });
+      }
+    }
+  }
+
+  function handleRecPaste(e: React.ClipboardEvent<HTMLImageElement>) {
+    const sid = recSessionIdRef.current;
+    if (!sid || recStatus !== 'recording') return;
+    e.preventDefault();
+    const text = e.clipboardData.getData('text/plain');
+    if (text) {
+      void fetch('/api/recorder/interact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: sid, type: 'type', text }),
+      });
+    }
+  }
+
+  // drag-to-reorder recorder steps
+  function handleDragStart(i: number) { setDragIdx(i); }
+  function handleDragOver(e: React.DragEvent, i: number) {
+    e.preventDefault();
+    if (dragIdx === null || dragIdx === i) return;
+    setRecSteps(steps => {
+      const next = [...steps];
+      const [moved] = next.splice(dragIdx, 1);
+      next.splice(i, 0, moved);
+      return next;
+    });
+    setDragIdx(i);
+  }
+  function handleDrop() { setDragIdx(null); }
+
+  function insertAssertAt(i: number) {
+    setRecSteps(steps => {
+      const next = [...steps];
+      next.splice(i + 1, 0, { id: `assert-${Date.now()}`, text: '- Assert: ' });
+      return next;
+    });
+  }
+
+  // ── derived ────────────────────────────────────────────────────────────────
+  const { passed: passedCount, failed: failedCount, skipped: skippedCount, total: totalCount } = totals;
+  const testEntries = Array.from(tests.entries());
+  const filteredEntries = testEntries.filter(([, s]) => {
+    if (filterStatus === 'all') return true;
+    if (filterStatus === 'fail') return s.status === 'fail';
+    if (filterStatus === 'pass') return s.status === 'pass';
+    if (filterStatus === 'skip') return s.status === 'skip';
+    return true;
+  });
+  const showRecorder = recStatus !== 'idle';
+
+  return (
+    <div className="flex gap-4 h-[calc(100vh-5rem)]">
+      {/* ── Left sidebar ── */}
+      <div className="w-72 shrink-0 flex flex-col gap-3 overflow-y-auto">
+        <RunPanel
+          onStart={handleStartWithLog}
+          onStop={handleStop}
+          status={runStatus}
+          watchMode={watchMode}
+          onWatchToggle={setWatchMode}
+        />
+
+        {/* Inline recorder */}
+        <div className="bg-surface border border-border rounded-lg p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-fg-muted uppercase tracking-wider">Recorder</span>
+            {recStatus === 'recording' && (
+              <span className="flex items-center gap-1.5 text-xs text-danger">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-ping" />
+                {recSteps.length} steps
+              </span>
+            )}
+          </div>
+          <input
+            type="url"
+            className="w-full bg-surface-2 border border-border-strong text-fg text-sm rounded px-3 py-2 focus:outline-none focus:border-accent font-mono"
+            value={recUrl}
+            onChange={e => setRecUrl(e.target.value)}
+            placeholder="http://localhost:3001"
+            disabled={recStatus === 'recording'}
+          />
+          <label className="flex items-center gap-2.5 cursor-pointer">
+            <input type="checkbox" className="w-3.5 h-3.5 rounded accent-violet-500"
+              checked={recDisableCors} onChange={e => setRecDisableCors(e.target.checked)}
+              disabled={recStatus === 'recording'} />
+            <span className="text-sm text-fg-muted">Disable CORS</span>
+          </label>
+          {recStatus === 'idle' && (
+            <button onClick={handleRecordStart}
+              className="w-full py-2 rounded-lg border border-border-strong hover:border-accent text-fg-muted hover:text-accent text-sm font-medium transition-colors">
+              ⏺ Start Recording
+            </button>
+          )}
+          {recStatus === 'recording' && (
+            <button onClick={handleRecordStop}
+              className="w-full py-2 rounded-lg bg-danger-soft hover:bg-red-900/50 border border-red-800 text-danger text-sm font-medium transition-colors">
+              ■ Stop Recording
+            </button>
+          )}
+          {recStatus === 'done' && (
+            <div className="space-y-2">
+              {recSaveError && <p className="text-danger text-xs break-words">{recSaveError}</p>}
+              <input type="text"
+                className="w-full bg-surface-2 border border-border-strong text-fg text-sm rounded px-3 py-2 focus:outline-none focus:border-accent font-mono"
+                value={recSavePath} onChange={e => { setRecSavePath(e.target.value); setRecSaved(false); }} placeholder="recorded.qa.md" />
+              <div className="flex gap-2">
+                <button onClick={handleRecordSave}
+                  className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-colors ${recSaved ? 'bg-success-soft border border-green-800 text-success' : 'bg-accent hover:bg-accent-hover text-white'}`}>
+                  {recSaved ? '✓ Saved' : 'Save'}
+                </button>
+                <button onClick={() => { setRecStatus('idle'); setRecSteps([]); recStepsRef.current = []; setRecContent(null); setRecSaved(false); setRecSaveError(null); setRecScreenshotUrl(null); recSessionIdRef.current = null; }}
+                  className="px-3 py-2 rounded-lg border border-border-strong hover:border-border-strong text-fg-subtle hover:text-fg-muted text-sm transition-colors" title="Record again">
+                  ↺
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Progress */}
+        {totalCount > 0 && (
+          <div className="bg-surface border border-border rounded-lg p-4">
+            <ProgressBar passed={passedCount} failed={failedCount} skipped={skippedCount} total={totalCount} />
+          </div>
+        )}
+        {runStatus === 'done' && totalCount > 0 && (
+          <div className={`rounded-lg border p-4 text-sm font-medium ${
+            failedCount === 0 ? 'bg-success-soft border-success/50 text-success' : 'bg-danger-soft border-danger/50 text-danger'
+          }`}>
+            {failedCount === 0 ? '✓ All tests passed' : `✗ ${failedCount} test${failedCount !== 1 ? 's' : ''} failed`}
+          </div>
+        )}
+        {runStatus === 'error' && (
+          <div className="rounded-lg border border-red-800 bg-red-950/30 p-4 text-sm text-danger">
+            ✗ Run failed — check that the test file path is correct and the CLI is working
+          </div>
+        )}
+
+        {/* History */}
+        <div className="bg-surface border border-border rounded-lg overflow-hidden">
+          <button
+            onClick={() => setShowHistory(v => !v)}
+            className="w-full flex items-center justify-between px-4 py-3 text-xs font-semibold text-fg-muted uppercase tracking-wider hover:bg-surface-2/60 transition-colors"
+          >
+            <span>Run History</span>
+            <span className="flex items-center gap-1">
+              {history.length > 0 && <span className="text-fg-subtle font-mono normal-case">{history.length}</span>}
+              <span>{showHistory ? '▲' : '▼'}</span>
+            </span>
+          </button>
+          {showHistory && (
+            <div className="border-t border-border max-h-64 overflow-y-auto log-scroll">
+              {history.length === 0 ? (
+                <div className="p-4 text-xs text-fg-subtle">No runs yet</div>
+              ) : history.map(entry => (
+                <div key={entry.runId} className="px-3 py-2.5 border-b border-border/50 last:border-0 hover:bg-surface-2/30 transition-colors">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs text-fg-muted font-mono truncate max-w-[120px]">{entry.filePath}</span>
+                    <span className="text-xs text-fg-subtle">{relativeTime(entry.timestamp)}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-green-500">{entry.passed}✓</span>
+                    <span className="text-red-500">{entry.failed}✗</span>
+                    {entry.skipped > 0 && <span className="text-fg-subtle">{entry.skipped}—</span>}
+                    <span className="text-fg-subtle ml-auto">{(entry.durationMs / 1000).toFixed(1)}s</span>
+                  </div>
+                  {/* mini bar */}
+                  {entry.total > 0 && (
+                    <div className="mt-1.5 flex h-1 rounded overflow-hidden bg-surface-2">
+                      {entry.passed > 0 && <div className="bg-green-500" style={{ width: `${(entry.passed/entry.total)*100}%` }} />}
+                      {entry.failed > 0 && <div className="bg-red-500" style={{ width: `${(entry.failed/entry.total)*100}%` }} />}
+                      {entry.skipped > 0 && <div className="bg-yellow-600" style={{ width: `${(entry.skipped/entry.total)*100}%` }} />}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ── Right panel ── */}
+      <div className="flex-1 flex flex-col overflow-hidden min-h-0 gap-0">
+        {/* Upper: test cards or recorder steps */}
+        <div className="flex-1 overflow-y-auto min-h-0 pb-3 pr-1">
+          {showRecorder ? (
+            /* Recorder panel: browser preview + steps side by side */
+            <div className="flex gap-3 h-full">
+              {/* Live browser screenshot */}
+              <div className="flex-1 bg-surface border border-border rounded-lg overflow-hidden flex flex-col min-w-0">
+                <div className="shrink-0 px-3 py-2 border-b border-border flex items-center gap-2">
+                  <span className="text-xs text-fg-subtle font-medium">Browser</span>
+                  {recStatus === 'recording' && <span className="text-xs text-fg-subtle">— click to record · click input then type</span>}
+                </div>
+                <div className="flex-1 overflow-auto flex items-start justify-center bg-black/30">
+                  {!recScreenshotUrl ? (
+                    <div className="flex items-center justify-center w-full h-full text-fg-subtle text-xs font-mono">
+                      {recStatus === 'recording' ? 'Starting browser…' : 'No preview'}
+                    </div>
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      ref={recImgRef}
+                      src={recScreenshotUrl}
+                      alt="Browser"
+                      tabIndex={recStatus === 'recording' ? 0 : -1}
+                      className={`max-w-full object-contain select-none outline-none ${recStatus === 'recording' ? 'cursor-pointer focus:ring-2 focus:ring-accent' : 'cursor-default'}`}
+                      onClick={e => void handleRecImgClick(e)}
+                      onKeyDown={handleRecKeyDown}
+                      onPaste={handleRecPaste}
+                      draggable={false}
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Steps + generated content */}
+              <div className="w-72 shrink-0 bg-surface border border-border rounded-lg flex flex-col overflow-hidden">
+                <div className="shrink-0 px-4 py-3 border-b border-border flex items-center justify-between">
+                  <span className="text-sm font-medium text-fg-muted">Recorded steps</span>
+                  <span className="text-xs text-fg-subtle">{recSteps.length}</span>
+                </div>
+                <div className="flex-1 overflow-y-auto log-scroll">
+                  {recSteps.length === 0 ? (
+                    <div className="p-6 text-center text-fg-subtle text-xs font-mono">
+                      Click in the browser to capture steps…
+                    </div>
+                  ) : (
+                    <div className="p-3 space-y-0.5">
+                      {recSteps.map((step, i) => (
+                        <div key={step.id}>
+                          <div
+                            draggable
+                            onDragStart={() => handleDragStart(i)}
+                            onDragOver={e => handleDragOver(e, i)}
+                            onDrop={handleDrop}
+                            className={`flex items-center gap-2 group rounded px-2 py-1.5 ${dragIdx === i ? 'bg-violet-900/30' : 'hover:bg-surface-2/60'}`}
+                          >
+                            <span className="text-fg-subtle cursor-grab active:cursor-grabbing text-sm select-none">⠿</span>
+                            <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded border font-semibold uppercase tracking-wide ${TYPE_COLORS[recStepType(step.text)]}`}>
+                              {recStepType(step.text)}
+                            </span>
+                            <input
+                              className="flex-1 bg-transparent font-mono text-xs text-fg-muted focus:outline-none focus:bg-surface-2 rounded px-1 py-0.5 min-w-0"
+                              value={step.text}
+                              onChange={e => setRecSteps(steps => steps.map((s, j) => j === i ? { ...s, text: e.target.value } : s))}
+                            />
+                            <button
+                              onClick={() => setRecSteps(steps => steps.filter((_, j) => j !== i))}
+                              className="opacity-0 group-hover:opacity-100 text-fg-subtle hover:text-danger transition-all text-xs px-1 shrink-0"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                          <div className="flex justify-center opacity-0 hover:opacity-100 transition-opacity h-3 group/add relative">
+                            <button
+                              onClick={() => insertAssertAt(i)}
+                              className="absolute -translate-y-1/2 top-1/2 text-[10px] text-fg-subtle hover:text-success bg-surface border border-border-strong hover:border-success/50 px-2 py-0.5 rounded transition-colors"
+                            >
+                              + assert
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Editable generated content */}
+                {recContent !== null && (
+                  <div className="shrink-0 border-t border-border flex flex-col">
+                    <div className="px-3 py-2 flex items-center gap-1.5">
+                      <span className="text-xs text-fg-subtle font-medium">Generated .qa.md</span>
+                      <span className="text-xs text-fg-subtle">· editable</span>
+                      <button
+                        onClick={() => setRecContent(buildRecContent(recStepsRef.current))}
+                        className="ml-auto text-[10px] text-fg-subtle hover:text-accent transition-colors"
+                        title="Regenerate from current step list"
+                      >
+                        ↻ sync
+                      </button>
+                    </div>
+                    <textarea
+                      className="w-full px-3 pb-2 font-mono text-xs text-fg-muted bg-transparent resize-none focus:outline-none max-h-40 overflow-y-auto"
+                      rows={7}
+                      value={recContent}
+                      onChange={e => { setRecContent(e.target.value); setRecSaved(false); }}
+                      spellCheck={false}
+                    />
+                    <div className="px-3 pb-2">
+                      <button
+                        onClick={handleRecCopy}
+                        className={`w-full py-1 rounded text-xs font-medium transition-colors ${
+                          recCopied
+                            ? 'bg-green-800/60 text-success'
+                            : 'bg-surface-2 hover:bg-surface-3 text-fg-muted border border-border-strong'
+                        }`}
+                      >
+                        {recCopied ? '✓ Copied' : '⎘ Copy — paste into qa.md'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Filter tabs + AI generate button */}
+              {(testEntries.length > 0 || runStatus !== 'idle') && (
+                <div className="flex items-center justify-between mb-3 sticky top-0 bg-app py-1 z-10">
+                  <FilterTabs
+                    filter={filterStatus}
+                    counts={{ total: totalCount, passed: passedCount, failed: failedCount, skipped: skippedCount }}
+                    onChange={setFilterStatus}
+                  />
+                  <button
+                    onClick={() => setShowAIGen(true)}
+                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium text-accent hover:text-accent border border-accent/50 hover:border-accent bg-violet-950/20 hover:bg-violet-950/40 transition-colors"
+                  >
+                    ✨ Generate Test
+                  </button>
+                </div>
+              )}
+
+              {/* Empty state */}
+              {testEntries.length === 0 && runStatus === 'idle' && (
+                <div className="flex flex-col items-center justify-center h-full text-fg-subtle gap-4">
+                  <div className="text-5xl">▶</div>
+                  <p className="text-sm">Select a test file and click Run Tests</p>
+                  <button
+                    onClick={() => setShowAIGen(true)}
+                    className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-accent/20 hover:bg-accent/30 border border-violet-700/50 text-accent text-sm font-medium transition-colors"
+                  >
+                    ✨ Generate a test with AI
+                  </button>
+                </div>
+              )}
+
+              {/* Test cards */}
+              <div className="space-y-2">
+                {filteredEntries.map(([key, state]) => (
+                  <TestCard
+                    key={key}
+                    testKey={key}
+                    testName={key.split('::')[0]}
+                    device={state.device}
+                    status={state.status}
+                    durationMs={state.durationMs}
+                    result={state.result}
+                    healSuggestion={state.healSuggestion}
+                    liveSteps={state.liveSteps}
+                    isFlaky={flakyTests.has(key.split('::')[0])}
+                    filePath={filePath}
+                    onScreenshotClick={setModalUrl}
+                    onHealApprove={(orig, healed) => handleHealApprove(key, orig, healed)}
+                    onHealReject={() => handleHealReject(key)}
+                    onRetry={() => handleRetry(filePath, lastOptions)}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Lower: console terminal */}
+        <div className="shrink-0 border-t border-border rounded-b-lg overflow-hidden" style={{ height: '280px' }}>
+          <LiveLog lines={logLines} running={runStatus === 'running'} />
+        </div>
+      </div>
+
+      {/* Modals */}
+      <ScreenshotModal url={modalUrl} onClose={() => setModalUrl(null)} />
+      {showAIGen && (
+        <AIGeneratorModal
+          defaultUrl={recUrl}
+          onClose={() => setShowAIGen(false)}
+          onSaveAndRun={(fp) => void handleStartWithLog(fp, lastOptions ?? { engine: 'playwright', devices: 'desktop', headless: true, disableCors: true, visual: false, heal: true, watch: false, env: '.env' })}
+        />
+      )}
+    </div>
+  );
+}

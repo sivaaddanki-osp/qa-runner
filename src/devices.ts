@@ -73,26 +73,30 @@ export function resolveDevices(flag: string, deviceOverride?: string): DevicePro
   if (deviceOverride) {
     // Try exact match first, then case-insensitive
     const key = Object.keys(DEVICE_PROFILES).find(
-      k => k === deviceOverride || DEVICE_PROFILES[k].name.toLowerCase() === deviceOverride.toLowerCase()
+      (k) =>
+        k === deviceOverride ||
+        DEVICE_PROFILES[k].name.toLowerCase() === deviceOverride.toLowerCase(),
     );
     if (key) return [DEVICE_PROFILES[key]];
     // Fall back to a synthetic profile using the Playwright device name
-    return [{
-      name: deviceOverride,
-      viewport: { width: 390, height: 844 },
-      isMobile: true,
-      hasTouch: true,
-      playwrightDevice: deviceOverride,
-    }];
+    return [
+      {
+        name: deviceOverride,
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        playwrightDevice: deviceOverride,
+      },
+    ];
   }
 
   const group = DEVICE_GROUPS[flag.toLowerCase()];
-  if (group) return group.map(k => DEVICE_PROFILES[k]);
+  if (group) return group.map((k) => DEVICE_PROFILES[k]);
 
   // Try single device key
   const single = DEVICE_PROFILES[flag.toLowerCase()];
   if (single) return [single];
 
   // Default to desktop
-  return [DEVICE_PROFILES['desktop']];
+  return [DEVICE_PROFILES.desktop];
 }

@@ -1,7 +1,12 @@
-import type { DeviceProfile, NetworkProfile, A11yIssue } from '../types.js';
+import type { DeviceProfile, NetworkProfile, A11yIssue, UISnapshot } from '../types.js';
 
 export interface IBrowserEngine {
-  launch(device: DeviceProfile, network?: NetworkProfile, headless?: boolean, disableCors?: boolean): Promise<void>;
+  launch(
+    device: DeviceProfile,
+    network?: NetworkProfile,
+    headless?: boolean,
+    disableCors?: boolean,
+  ): Promise<void>;
   navigate(url: string): Promise<void>;
   click(target: string): Promise<void>;
   fill(target: string, value: string): Promise<void>;
@@ -13,6 +18,7 @@ export interface IBrowserEngine {
   screenshot(name?: string): Promise<Buffer>;
   getPageSource(): Promise<string>;
   getPageUrl(): string;
+  getAriaSnapshot(): Promise<UISnapshot>;
   runA11yCheck(): Promise<A11yIssue[]>;
   close(): Promise<void>;
 }

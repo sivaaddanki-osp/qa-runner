@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'fs';
-import { callClaude } from '../claude-code-client.js';
+import { callClaudeApi } from '../anthropic-client.js';
 import { parseStep } from '../parser/md-parser.js';
 import type { TestStep } from '../types.js';
 
@@ -34,7 +34,7 @@ export class SelfHealer {
     step: TestStep,
     error: string,
     screenshotBase64: string,
-  ): Promise<{ healed: boolean; newStep?: TestStep }> {
+  ): Promise<{ healed: boolean; newStep?: TestStep; explanation?: string }> {
     const prompt = `A test step failed and needs healing. Look at the screenshot and suggest a corrected step.
 
 Original step: "${step.raw}"
@@ -50,13 +50,13 @@ Respond in JSON only:
 }
 \`\`\``;
 
-    const text = await callClaude(prompt, screenshotBase64);
+    const text = await callClaudeApi(prompt, screenshotBase64);
     const suggestion = parseHealResponse(text);
 
     if (!suggestion.healed || !suggestion.newStep) return { healed: false };
 
     const healed = parseStep(suggestion.newStep);
-    return { healed: true, newStep: healed };
+    return { healed: true, newStep: healed, explanation: suggestion.explanation };
   }
 
   rewriteStepInFile(filePath: string, original: string, healed: string): void {

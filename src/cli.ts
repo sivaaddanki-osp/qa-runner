@@ -42,6 +42,8 @@ interface RunOpts {
   tag: unknown;
   abUrl: unknown;
   env: unknown;
+  visual: unknown;
+  heal: unknown;
 }
 
 const program = new Command();
@@ -69,6 +71,12 @@ program
   .option('--tag <tag>', 'Filter by tag (e.g. smoke)')
   .option('--ab-url <url>', 'Second URL for A/B comparison')
   .option('--env <path>', 'Path to .env file')
+  .option(
+    '--visual',
+    'Use screenshots + Claude Vision for assertions (slower, original behavior)',
+    false,
+  )
+  .option('--no-heal', 'Disable self-healing of failed steps')
   .action(async (input: string | undefined, opts: RunOpts) => {
     const rawEngine = str(opts.engine, 'playwright');
     const rawFormat = str(opts.format, 'html');
@@ -84,6 +92,8 @@ program
       record: false,
       headless: opts.headless !== false,
       disableCors: opts.disableCors === true,
+      visual: opts.visual === true,
+      heal: opts.heal !== false,
       baseline: optStr(opts.baseline),
       network: rawNetwork && isNetworkProfile(rawNetwork) ? rawNetwork : undefined,
       notify: optStr(opts.notify),

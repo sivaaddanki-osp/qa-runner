@@ -1,6 +1,7 @@
 import { writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
-import { callClaude } from '../claude-code-client.js';
+import { callClaudeApi } from '../anthropic-client.js';
+import { SelfHealer } from './self-healer.js';
 import type { IBrowserEngine } from '../engine/interface.js';
 import type {
   TestCase,
@@ -10,6 +11,7 @@ import type {
   DeviceProfile,
   TestStatus,
   AnomalySeverity,
+  UISnapshot,
 } from '../types.js';
 
 interface ClaudeStepResponse {
@@ -61,8 +63,17 @@ function parseClaudeResponse(raw: string): ClaudeStepResponse {
 export class ClaudeRunner {
   private screenshotDir: string;
 
-  constructor(screenshotDir: string) {
+  private visualMode: boolean;
+
+  private healEnabled: boolean;
+
+  private selfHealer: SelfHealer;
+
+  constructor(screenshotDir: string, visualMode = false, healEnabled = true) {
     this.screenshotDir = screenshotDir;
+    this.visualMode = visualMode;
+    this.healEnabled = healEnabled;
+    this.selfHealer = new SelfHealer();
     mkdirSync(screenshotDir, { recursive: true });
   }
 
@@ -71,6 +82,7 @@ export class ClaudeRunner {
     engine: IBrowserEngine,
     device: DeviceProfile,
     baseUrl: string,
+    projectContext?: string,
   ): Promise<TestResult> {
     const start = Date.now();
     const stepResults: StepResult[] = [];
@@ -81,46 +93,88 @@ export class ClaudeRunner {
       let screenshotBuffer: Buffer | null = null;
       let screenshotBase64 = '';
       let screenshotPath = '';
+      let ariaSnapshot: string | undefined;
       let status: TestStatus = 'pass';
       let claudeExplanation = '';
       let error: string | undefined;
+      let stepResultHealed = false;
 
       process.stdout.write(`    → ${step.raw}\n`);
       try {
         // Execute the browser action
         await this.executeStep(engine, step, baseUrl);
 
-        // Take screenshot after every step
-        screenshotBuffer = await engine.screenshot();
-        screenshotBase64 = screenshotBuffer.toString('base64');
-        screenshotPath = this.saveScreenshot(
-          screenshotBuffer,
-          `${test.name}-${step.type}-${stepResults.length}`,
-        );
+        if (this.visualMode) {
+          // Visual mode: screenshot after every step, Claude Vision for assert/screenshot
+          screenshotBuffer = await engine.screenshot();
+          screenshotBase64 = screenshotBuffer.toString('base64');
+          screenshotPath = this.saveScreenshot(
+            screenshotBuffer,
+            `${test.name}-${step.type}-${stepResults.length}`,
+          );
 
-        // For assert/screenshot steps, ask Claude to evaluate
-        if (step.type === 'assert' || step.type === 'screenshot') {
-          const response = await this.evaluateStep(step.raw, screenshotBase64, device.name);
-          status = response.status;
-          claudeExplanation = response.explanation;
-
-          if (response.anomaly && response.anomalyDescription) {
-            anomalies.push({
-              screenshotPath,
+          if (step.type === 'assert' || step.type === 'screenshot') {
+            const response = await this.evaluateStep(
+              step.raw,
               screenshotBase64,
-              description: response.anomalyDescription,
-              severity: response.anomalySeverity ?? 'medium',
-              suggestedFix: response.suggestedFix,
+              device.name,
+              projectContext,
+            );
+            status = response.status;
+            claudeExplanation = response.explanation;
+
+            if (response.anomaly && response.anomalyDescription) {
+              anomalies.push({
+                screenshotPath,
+                screenshotBase64,
+                description: response.anomalyDescription,
+                severity: response.anomalySeverity ?? 'medium',
+                suggestedFix: response.suggestedFix,
+                stepRaw: step.raw,
+              });
+            }
+          }
+        } else if (step.type === 'assert') {
+          // Default mode: evaluate assert steps using the ARIA accessibility tree (no screenshot)
+          const snapshot = await engine.getAriaSnapshot();
+          ariaSnapshot = snapshot.ariaTree;
+          const assertResponse = await this.evaluateStepFromSnapshot(
+            step.raw,
+            snapshot,
+            device.name,
+            projectContext,
+          );
+          status = assertResponse.status;
+          claudeExplanation = assertResponse.explanation;
+
+          if (assertResponse.anomaly && assertResponse.anomalyDescription) {
+            anomalies.push({
+              screenshotPath: '',
+              screenshotBase64: '',
+              description: assertResponse.anomalyDescription,
+              severity: assertResponse.anomalySeverity ?? 'medium',
+              suggestedFix: assertResponse.suggestedFix,
               stepRaw: step.raw,
             });
           }
+        } else if (step.type === 'screenshot') {
+          // Default mode: capture screenshot for the report and auto-pass.
+          // Screenshot steps are capture-only, not assertions — use --visual for anomaly detection.
+          screenshotBuffer = await engine.screenshot();
+          screenshotBase64 = screenshotBuffer.toString('base64');
+          screenshotPath = this.saveScreenshot(
+            screenshotBuffer,
+            `${test.name}-${step.type}-${stepResults.length}`,
+          );
+          claudeExplanation = 'Screenshot captured.';
         }
+        // Other step types in default mode: execute only, no screenshot or eval
       } catch (err) {
         status = 'fail';
         error = err instanceof Error ? err.message : String(err);
         process.stdout.write(`    ✗ FAILED: ${error}\n`);
 
-        // Always screenshot on failure
+        // Always screenshot on failure for visual diagnosis
         try {
           screenshotBuffer = await engine.screenshot();
           screenshotBase64 = screenshotBuffer.toString('base64');
@@ -134,6 +188,7 @@ export class ClaudeRunner {
             error,
             screenshotBase64,
             device.name,
+            projectContext,
           );
           claudeExplanation = response.explanation;
 
@@ -147,8 +202,27 @@ export class ClaudeRunner {
               stepRaw: step.raw,
             });
           }
+
+          // Self-healing: attempt to recover the failed step
+          if (this.healEnabled && screenshotBase64) {
+            const healResult = await this.selfHealer.healStep(step, error, screenshotBase64);
+            if (healResult.healed && healResult.newStep) {
+              process.stdout.write(
+                `  ⚡ Self-heal: "${step.raw}" → "${healResult.newStep.raw}" (${healResult.explanation ?? 'selector may have changed'})\n`,
+              );
+              try {
+                await this.executeStep(engine, healResult.newStep, baseUrl);
+                status = 'pass';
+                error = undefined;
+                stepResultHealed = true;
+                process.stdout.write(`  ✓ Healed and recovered\n`);
+              } catch {
+                process.stdout.write(`  ✗ Heal attempt failed\n`);
+              }
+            }
+          }
         } catch {
-          // screenshot failed too — keep going
+          // screenshot or evaluateFailure itself failed — keep going
         }
       }
 
@@ -157,9 +231,11 @@ export class ClaudeRunner {
         status,
         screenshotPath: screenshotPath || undefined,
         screenshotBase64: screenshotBase64 || undefined,
+        ariaSnapshot,
         error,
         duration: Date.now() - stepStart,
         claudeExplanation,
+        healed: stepResultHealed || undefined,
       });
 
       // Stop running steps if a critical step failed
@@ -231,8 +307,10 @@ export class ClaudeRunner {
     stepRaw: string,
     screenshotBase64: string,
     deviceName: string,
+    projectContext?: string,
   ): Promise<ClaudeStepResponse> {
-    const prompt = `You are a QA engineer evaluating a browser test step on device: ${deviceName}.
+    const prefix = this.buildPromptPrefix(projectContext);
+    const prompt = `${prefix}You are a QA engineer evaluating a browser test step on device: ${deviceName}.
 
 Step: "${stepRaw}"
 
@@ -249,8 +327,42 @@ Respond in JSON only:
 }
 \`\`\``;
 
-    const text = await callClaude(prompt, screenshotBase64);
+    const text = await callClaudeApi(prompt, screenshotBase64);
     process.stdout.write(`    [claude] ${text.slice(0, 200).replace(/\n/g, ' ')}\n`);
+    return parseClaudeResponse(text);
+  }
+
+  private async evaluateStepFromSnapshot(
+    stepRaw: string,
+    snapshot: UISnapshot,
+    deviceName: string,
+    projectContext?: string,
+  ): Promise<ClaudeStepResponse> {
+    const prefix = this.buildPromptPrefix(projectContext);
+    const prompt = `${prefix}TASK: Evaluate a QA test step. Output ONLY the JSON block — no prose, no analysis, no preamble.
+
+Device: ${deviceName}
+URL: ${snapshot.url}
+Title: ${snapshot.title}
+
+Accessibility tree:
+${snapshot.ariaTree}
+
+Step to evaluate: "${stepRaw}"
+
+\`\`\`json
+{
+  "status": "pass or fail",
+  "explanation": "one sentence",
+  "anomaly": false,
+  "anomalyDescription": "",
+  "anomalySeverity": "low",
+  "suggestedFix": ""
+}
+\`\`\``;
+
+    const text = await callClaudeApi(prompt);
+    process.stdout.write(`    [claude/snapshot] ${text.slice(0, 200).replace(/\n/g, ' ')}\n`);
     return parseClaudeResponse(text);
   }
 
@@ -259,8 +371,10 @@ Respond in JSON only:
     errorMessage: string,
     screenshotBase64: string,
     deviceName: string,
+    projectContext?: string,
   ): Promise<ClaudeStepResponse> {
-    const prompt = `You are a QA engineer. A test step failed on device: ${deviceName}.
+    const prefix = this.buildPromptPrefix(projectContext);
+    const prompt = `${prefix}You are a QA engineer. A test step failed on device: ${deviceName}.
 
 Step: "${stepRaw}"
 Error: "${errorMessage}"
@@ -278,8 +392,13 @@ Respond in JSON only:
 }
 \`\`\``;
 
-    const text = await callClaude(prompt, screenshotBase64);
+    const text = await callClaudeApi(prompt, screenshotBase64);
     return parseClaudeResponse(text);
+  }
+
+  private buildPromptPrefix(projectContext?: string): string {
+    if (!projectContext) return '';
+    return `Project context:\n${projectContext}\n\n`;
   }
 
   private saveScreenshot(buffer: Buffer, name: string): string {

@@ -168,6 +168,10 @@ export function parseMarkdownFile(filePath: string, route: string): TestSuite {
         : undefined,
     tags: hasKey(data, 'tags') ? toStringArray(data.tags) : [],
     devices: hasKey(data, 'devices') ? toStringArray(data.devices) : [],
+    description:
+      hasKey(data, 'description') && typeof data.description === 'string'
+        ? data.description.trim()
+        : undefined,
   };
 
   const tests: TestCase[] = [];
