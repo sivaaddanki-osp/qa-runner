@@ -18,6 +18,13 @@ type Filter = 'all' | 'pass' | 'fail' | 'skip';
 
 interface LiveStep { raw: string; failed: boolean }
 
+interface HealProposal {
+  original: string;
+  healed: string;
+  explanation: string;
+  testName: string;
+}
+
 interface TestState {
   status: TestStatus;
   device: string;
@@ -76,10 +83,16 @@ export default function RunPage() {
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [lastOptions, setLastOptions] = useState<RunOptions | null>(null);
+  const [healProposal, setHealProposal] = useState<HealProposal | null>(null);
+  const [healResponding, setHealResponding] = useState(false);
+  const [healAutoSave, setHealAutoSave] = useState(true);
+  const [liveScreenshotUrl, setLiveScreenshotUrl] = useState<string | null>(null);
+  const [healSavedToast, setHealSavedToast] = useState<string | null>(null);
 
   // refs
   const esRef = useRef<EventSource | null>(null);
   const pendingHealRef = useRef<{ originalStep: string; healedStep: string; explanation: string } | null>(null);
+  const autoSaveHealRef = useRef(true);
   const currentRunningKeyRef = useRef<string | null>(null);
 
   // ── recorder state ─────────────────────────────────────────────────────────
@@ -168,6 +181,8 @@ export default function RunPage() {
     setLogLines([]);
     setTests(new Map());
     setTotals({ passed: 0, failed: 0, skipped: 0, total: 0 });
+    setHealProposal(null);
+    setLiveScreenshotUrl(null);
     currentRunningKeyRef.current = null;
     pendingHealRef.current = null;
   }, []);
@@ -232,8 +247,25 @@ export default function RunPage() {
 
       case 'test_result': {
         currentRunningKeyRef.current = null;
-        const heal = event.status === 'fail' ? pendingHealRef.current : null;
-        if (heal) pendingHealRef.current = null;
+        const heal = pendingHealRef.current;
+        pendingHealRef.current = null;
+
+        // Auto-save healed step to file when the heal passes
+        if (heal && event.status === 'pass' && autoSaveHealRef.current) {
+          void fetch('/api/heal', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              filePath,
+              originalStep: heal.originalStep,
+              healedStep: heal.healedStep,
+            }),
+          }).then(() => {
+            setHealSavedToast(heal.healedStep);
+            setTimeout(() => setHealSavedToast(null), 4000);
+          }).catch(() => { /* ignore */ });
+        }
+
         setTests(prev => {
           const next = new Map(prev);
           const key = `${event.testName}::${event.device}`;
@@ -243,8 +275,9 @@ export default function RunPage() {
             status: event.status,
             device: event.device,
             durationMs: event.durationMs,
-            liveSteps: undefined, // cleared after report loads
-            ...(heal ? { healSuggestion: heal } : {}),
+            liveSteps: undefined,
+            // Still attach suggestion for manual save if auto-save was off
+            ...(heal && !autoSaveHealRef.current ? { healSuggestion: heal } : {}),
           });
           return next;
         });
@@ -266,8 +299,26 @@ export default function RunPage() {
         setRunStatus('error');
         break;
 
+      case 'self_heal_proposed':
+        setHealProposal({
+          original: event.original,
+          healed: event.healed,
+          explanation: event.explanation,
+          testName: event.testName,
+        });
+        break;
+
+      case 'live_screenshot': {
+        const path = event.screenshotPath
+          .replace(/\\/g, '/')
+          .split('.qa-output/')[1];
+        if (path) setLiveScreenshotUrl(`/api/screenshots/${path}`);
+        break;
+      }
+
       case 'watch_trigger':
         resetState();
+        setLiveScreenshotUrl(null);
         setRunStatus('running');
         break;
 
@@ -329,6 +380,22 @@ export default function RunPage() {
     setRunStatus('idle');
   }
 
+  async function handleHealProposalResponse(action: 'approve' | 'deny') {
+    if (!runId) return;
+    setHealResponding(true);
+    // Snapshot the auto-save preference so the test_result handler can use it
+    autoSaveHealRef.current = action === 'approve' && healAutoSave;
+    try {
+      await fetch('/api/run/interact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runId, action }),
+      });
+    } catch { /* ignore */ }
+    setHealProposal(null);
+    setHealResponding(false);
+  }
+
   async function handleHealApprove(testKey: string, original: string, healed: string) {
     await fetch('/api/heal', {
       method: 'POST',
@@ -384,6 +451,8 @@ export default function RunPage() {
         addLog(`    [${event.source}] ${event.excerpt}`);
       } else if (event.type === 'step_fail') {
         addLog(`    ✗ FAILED: ${event.error}`);
+      } else if (event.type === 'self_heal_proposed') {
+        addLog(`  ⏳ Self-heal proposed: "${event.original}" → "${event.healed}" — awaiting approval`);
       } else if (event.type === 'self_heal') {
         addLog(`  ⚡ Self-heal: "${event.originalStep}" → "${event.healedStep}"`);
       } else if (event.type === 'test_result') {
@@ -611,9 +680,9 @@ export default function RunPage() {
   const showRecorder = recStatus !== 'idle';
 
   return (
-    <div className="flex gap-4 h-[calc(100vh-5rem)]">
+    <div className="flex gap-4 h-[calc(100vh-6rem)]">
       {/* ── Left sidebar ── */}
-      <div className="w-72 shrink-0 flex flex-col gap-3 overflow-y-auto">
+      <div className="w-72 shrink-0 flex flex-col gap-3 overflow-y-auto premium-scroll">
         <RunPanel
           onStart={handleStartWithLog}
           onStop={handleStop}
@@ -623,9 +692,9 @@ export default function RunPage() {
         />
 
         {/* Inline recorder */}
-        <div className="bg-surface border border-border rounded-lg p-4 space-y-3">
+        <div className="bg-surface border border-border rounded-xl p-4 space-y-3 shadow-subtle">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-fg-muted uppercase tracking-wider">Recorder</span>
+            <span className="text-xs font-serif font-semibold text-fg tracking-tight">Recorder</span>
             {recStatus === 'recording' && (
               <span className="flex items-center gap-1.5 text-xs text-danger">
                 <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-ping" />
@@ -681,33 +750,35 @@ export default function RunPage() {
 
         {/* Progress */}
         {totalCount > 0 && (
-          <div className="bg-surface border border-border rounded-lg p-4">
+          <div className="bg-surface border border-border rounded-xl p-4 shadow-subtle">
             <ProgressBar passed={passedCount} failed={failedCount} skipped={skippedCount} total={totalCount} />
           </div>
         )}
         {runStatus === 'done' && totalCount > 0 && (
-          <div className={`rounded-lg border p-4 text-sm font-medium ${
-            failedCount === 0 ? 'bg-success-soft border-success/50 text-success' : 'bg-danger-soft border-danger/50 text-danger'
+          <div className={`rounded-xl border p-4 text-sm font-semibold flex items-center gap-2.5 shadow-subtle animate-scale-in ${
+            failedCount === 0 ? 'bg-success-soft border-success/40 text-success' : 'bg-danger-soft border-danger/40 text-danger'
           }`}>
-            {failedCount === 0 ? '✓ All tests passed' : `✗ ${failedCount} test${failedCount !== 1 ? 's' : ''} failed`}
+            <span className="text-lg">{failedCount === 0 ? '✓' : '✗'}</span>
+            <span className="font-serif tracking-tight">{failedCount === 0 ? 'All tests passed' : `${failedCount} test${failedCount !== 1 ? 's' : ''} failed`}</span>
           </div>
         )}
         {runStatus === 'error' && (
-          <div className="rounded-lg border border-red-800 bg-red-950/30 p-4 text-sm text-danger">
-            ✗ Run failed — check that the test file path is correct and the CLI is working
+          <div className="rounded-xl border border-red-800/50 bg-red-950/20 p-4 text-sm text-danger flex items-center gap-2.5">
+            <span className="text-base">✗</span>
+            Run failed — check that the test file path is correct and the CLI is working
           </div>
         )}
 
         {/* History */}
-        <div className="bg-surface border border-border rounded-lg overflow-hidden">
+        <div className="bg-surface border border-border rounded-xl overflow-hidden shadow-subtle">
           <button
             onClick={() => setShowHistory(v => !v)}
-            className="w-full flex items-center justify-between px-4 py-3 text-xs font-semibold text-fg-muted uppercase tracking-wider hover:bg-surface-2/60 transition-colors"
+            className="w-full flex items-center justify-between px-4 py-3 hover:bg-surface-2/40 transition-colors"
           >
-            <span>Run History</span>
-            <span className="flex items-center gap-1">
-              {history.length > 0 && <span className="text-fg-subtle font-mono normal-case">{history.length}</span>}
-              <span>{showHistory ? '▲' : '▼'}</span>
+            <span className="text-xs font-serif font-semibold text-fg tracking-tight">Run History</span>
+            <span className="flex items-center gap-1.5">
+              {history.length > 0 && <span className="text-fg-subtle font-mono normal-case text-[10px] bg-surface-2 px-1.5 py-0.5 rounded">{history.length}</span>}
+              <span className="text-fg-subtle">{showHistory ? '▲' : '▼'}</span>
             </span>
           </button>
           {showHistory && (
@@ -743,8 +814,70 @@ export default function RunPage() {
 
       {/* ── Right panel ── */}
       <div className="flex-1 flex flex-col overflow-hidden min-h-0 gap-0">
-        {/* Upper: test cards or recorder steps */}
+        {/* Upper: test cards / recorder / live preview */}
         <div className="flex-1 overflow-y-auto min-h-0 pb-3 pr-1">
+          {/* Heal approval modal overlay */}
+          {healProposal && (
+            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-8 animate-fade-in">
+              <div className="bg-surface border border-border rounded-2xl shadow-pop max-w-lg w-full p-0 overflow-hidden" onClick={e => e.stopPropagation()}>
+                <div className="px-6 py-5 border-b border-border bg-amber-950/20">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-amber-900/40 border border-amber-700/50 flex items-center justify-center text-lg">
+                      <span className="text-amber-400">⚡</span>
+                    </div>
+                    <div>
+                      <h3 className="text-fg font-serif font-semibold text-base tracking-tight">Self-Heal Permission Required</h3>
+                      <p className="text-fg-subtle text-xs mt-0.5">A fix has been identified for <span className="text-fg-muted font-mono">{healProposal.testName}</span></p>
+                    </div>
+                  </div>
+                </div>
+                <div className="px-6 py-5 space-y-4">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-lg bg-red-950/40 border border-red-800/40 p-3">
+                      <div className="text-danger text-[10px] mb-2 font-semibold uppercase tracking-wider">Original (failed)</div>
+                      <code className="text-danger text-xs font-mono leading-relaxed break-words">{healProposal.original}</code>
+                    </div>
+                    <div className="rounded-lg bg-green-950/40 border border-green-800/40 p-3">
+                      <div className="text-success text-[10px] mb-2 font-semibold uppercase tracking-wider">Proposed fix</div>
+                      <code className="text-success text-xs font-mono leading-relaxed break-words">{healProposal.healed}</code>
+                    </div>
+                  </div>
+                  <p className="text-fg-muted text-xs leading-relaxed">{healProposal.explanation}</p>
+                </div>
+                <div className="px-6 py-4 border-t border-border flex items-center gap-3 bg-surface-2/30">
+                  <label className="flex items-center gap-2 cursor-pointer flex-1 group">
+                    <input
+                      type="checkbox"
+                      className="w-3.5 h-3.5 rounded accent-green-500"
+                      checked={healAutoSave}
+                      onChange={(e) => setHealAutoSave(e.target.checked)}
+                    />
+                    <span className="text-xs text-fg-muted group-hover:text-fg transition-colors">Save to file if successful</span>
+                  </label>
+                  <button
+                    onClick={() => void handleHealProposalResponse('deny')}
+                    disabled={healResponding}
+                    className="px-4 py-2 rounded-lg border border-border-strong text-fg-muted text-sm font-medium hover:bg-surface-2 transition-colors disabled:opacity-50"
+                  >
+                    Deny
+                  </button>
+                  <button
+                    onClick={() => void handleHealProposalResponse('approve')}
+                    disabled={healResponding}
+                    className="px-5 py-2 rounded-lg bg-green-700 hover:bg-green-600 text-white text-sm font-semibold transition-colors disabled:opacity-50 flex items-center gap-2"
+                  >
+                    {healResponding ? (
+                      <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <span>⚡</span>
+                    )}
+                    Approve Heal
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {showRecorder ? (
             /* Recorder panel: browser preview + steps side by side */
             <div className="flex gap-3 h-full">
@@ -886,9 +1019,9 @@ export default function RunPage() {
 
               {/* Empty state */}
               {testEntries.length === 0 && runStatus === 'idle' && (
-                <div className="flex flex-col items-center justify-center h-full text-fg-subtle gap-4">
-                  <div className="text-5xl">▶</div>
-                  <p className="text-sm">Select a test file and click Run Tests</p>
+                <div className="flex flex-col items-center justify-center h-full text-fg-subtle gap-5 animate-fade-in">
+                  <div className="text-6xl opacity-20">▶</div>
+                  <p className="text-base font-serif tracking-tight">Select a test file and click <span className="text-accent font-semibold">Run Tests</span></p>
                   <button
                     onClick={() => setShowAIGen(true)}
                     className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-accent/20 hover:bg-accent/30 border border-violet-700/50 text-accent text-sm font-medium transition-colors"
@@ -898,34 +1031,83 @@ export default function RunPage() {
                 </div>
               )}
 
-              {/* Test cards */}
-              <div className="space-y-2">
-                {filteredEntries.map(([key, state]) => (
-                  <TestCard
-                    key={key}
-                    testKey={key}
-                    testName={key.split('::')[0]}
-                    device={state.device}
-                    status={state.status}
-                    durationMs={state.durationMs}
-                    result={state.result}
-                    healSuggestion={state.healSuggestion}
-                    liveSteps={state.liveSteps}
-                    isFlaky={flakyTests.has(key.split('::')[0])}
-                    filePath={filePath}
-                    onScreenshotClick={setModalUrl}
-                    onHealApprove={(orig, healed) => handleHealApprove(key, orig, healed)}
-                    onHealReject={() => handleHealReject(key)}
-                    onRetry={() => handleRetry(filePath, lastOptions)}
-                  />
-                ))}
+              {/* Main content: live preview + test cards */}
+              <div className={`flex gap-3 ${liveScreenshotUrl && runStatus === 'running' ? '' : 'flex-col'}`}>
+                {/* Live browser preview panel — shown during test runs */}
+                {liveScreenshotUrl && runStatus === 'running' && (
+                  <div className="w-[420px] shrink-0 bg-surface border border-border rounded-xl overflow-hidden flex flex-col shadow-card">
+                    <div className="shrink-0 px-3 py-2 border-b border-border flex items-center gap-2 bg-surface-2/30">
+                      <div className="flex gap-1">
+                        <span className="w-2.5 h-2.5 rounded-full bg-red-500/70" />
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500/70" />
+                        <span className="w-2.5 h-2.5 rounded-full bg-green-500/70" />
+                      </div>
+                      <span className="text-xs text-fg-subtle font-serif font-medium ml-1">Live Browser</span>
+                      <span className="ml-auto flex items-center gap-1.5 text-[10px] text-accent">
+                        <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
+                        streaming
+                      </span>
+                    </div>
+                    <div className="flex-1 overflow-hidden bg-black/20 flex items-start justify-center">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        key={liveScreenshotUrl}
+                        src={liveScreenshotUrl}
+                        alt="Live browser"
+                        className="w-full object-contain select-none"
+                        draggable={false}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Test cards */}
+                <div className="flex-1 space-y-2 min-w-0">
+                  {filteredEntries.map(([key, state]) => (
+                    <TestCard
+                      key={key}
+                      testKey={key}
+                      testName={key.split('::')[0]}
+                      device={state.device}
+                      status={state.status}
+                      durationMs={state.durationMs}
+                      result={state.result}
+                      healSuggestion={state.healSuggestion}
+                      liveSteps={state.liveSteps}
+                      isFlaky={flakyTests.has(key.split('::')[0])}
+                      filePath={filePath}
+                      onScreenshotClick={setModalUrl}
+                      onHealApprove={(orig, healed) => handleHealApprove(key, orig, healed)}
+                      onHealReject={() => handleHealReject(key)}
+                      onRetry={() => handleRetry(filePath, lastOptions)}
+                    />
+                  ))}
+                </div>
               </div>
+
+              {/* Live preview after run completes — smaller thumbnail */}
+              {liveScreenshotUrl && runStatus === 'done' && (
+                <div className="mt-3 bg-surface border border-border rounded-xl overflow-hidden shadow-card">
+                  <div className="px-3 py-2 border-b border-border flex items-center gap-2 bg-surface-2/30">
+                    <div className="flex gap-1">
+                      <span className="w-2.5 h-2.5 rounded-full bg-fg-subtle/30" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-fg-subtle/30" />
+                      <span className="w-2.5 h-2.5 rounded-full bg-fg-subtle/30" />
+                    </div>
+                    <span className="text-[11px] text-fg-subtle font-medium ml-1">Final State</span>
+                  </div>
+                  <div className="overflow-hidden bg-black/20 flex items-start justify-center max-h-48">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={liveScreenshotUrl} alt="Final state" className="w-full object-contain select-none cursor-pointer" draggable={false} onClick={() => setModalUrl(liveScreenshotUrl)} />
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>
 
         {/* Lower: console terminal */}
-        <div className="shrink-0 border-t border-border rounded-b-lg overflow-hidden" style={{ height: '280px' }}>
+        <div className="shrink-0 border-t border-border rounded-b-xl overflow-hidden" style={{ height: '260px' }}>
           <LiveLog lines={logLines} running={runStatus === 'running'} />
         </div>
       </div>
@@ -938,6 +1120,19 @@ export default function RunPage() {
           onClose={() => setShowAIGen(false)}
           onSaveAndRun={(fp) => void handleStartWithLog(fp, lastOptions ?? { engine: 'playwright', devices: 'desktop', headless: true, disableCors: true, visual: false, heal: true, watch: false, env: '.env' })}
         />
+      )}
+
+      {/* Heal auto-saved toast */}
+      {healSavedToast && (
+        <div className="fixed bottom-6 right-6 z-50 animate-slide-up">
+          <div className="bg-success-soft border border-success/40 text-success rounded-xl px-5 py-3 shadow-card flex items-center gap-3">
+            <span className="text-base">✓</span>
+            <div>
+              <p className="text-sm font-semibold font-serif tracking-tight">Healed step saved</p>
+              <p className="text-xs text-success/80 font-mono mt-0.5 max-w-xs truncate">{healSavedToast}</p>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

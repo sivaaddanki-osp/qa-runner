@@ -61,7 +61,7 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
   );
   const devices = resolveDevices(options.devices, options.device);
 
-  const claudeRunner = new ClaudeRunner(screenshotDir, options.visual, options.heal);
+  const claudeRunner = new ClaudeRunner(screenshotDir, options.visual, options.heal, options.healConfirm);
   const suiteResults: SuiteResult[] = [];
 
   for (const suite of suites) {

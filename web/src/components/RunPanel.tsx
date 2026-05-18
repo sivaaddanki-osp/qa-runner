@@ -46,56 +46,59 @@ export default function RunPanel({ onStart, onStop, status, watchMode, onWatchTo
   }
 
   return (
-    <div className="bg-surface border border-border rounded-lg p-5 space-y-5">
-      <div>
-        <label className="block text-xs text-fg-subtle mb-1.5">Test file</label>
-        <div className="flex gap-2">
-          <select
-            className="flex-1 bg-surface-2 border border-border-strong text-fg text-sm rounded px-3 py-2 focus:outline-none focus:border-accent"
-            value={filePath}
-            onChange={(e) => setFilePath(e.target.value)}
-            disabled={running}
-          >
-            {files.length === 0 && <option value="qa.md">qa.md</option>}
-            {files.map((f) => <option key={f} value={f}>{f}</option>)}
-          </select>
-        </div>
+    <div className="bg-surface border border-border rounded-xl p-4 space-y-4 shadow-subtle">
+      <div className="flex items-center gap-2 pb-2 border-b border-border/50">
+        <h2 className="text-sm font-serif font-semibold text-fg tracking-tight">Configuration</h2>
       </div>
 
       <div>
-        <label className="block text-xs text-fg-subtle mb-1.5">Devices</label>
+        <label className="block text-xs text-fg-subtle font-medium mb-1.5 uppercase tracking-wide">Test file</label>
         <select
-          className="w-full bg-surface-2 border border-border-strong text-fg text-sm rounded px-3 py-2 focus:outline-none focus:border-accent"
-          value={options.devices}
-          onChange={(e) => toggle('devices', e.target.value)}
+          className="w-full bg-surface-2 border border-border-strong text-fg text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/30 transition-all"
+          value={filePath}
+          onChange={(e) => setFilePath(e.target.value)}
           disabled={running}
         >
-          {['desktop', 'mobile', 'tablet', 'all'].map((d) => <option key={d} value={d}>{d}</option>)}
+          {files.length === 0 && <option value="qa.md">qa.md</option>}
+          {files.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
       </div>
 
-      <div>
-        <label className="block text-xs text-fg-subtle mb-1.5">Env file</label>
-        <input
-          type="text"
-          className="w-full bg-surface-2 border border-border-strong text-fg text-sm rounded px-3 py-2 focus:outline-none focus:border-accent font-mono"
-          value={options.env ?? ''}
-          onChange={(e) => toggle('env', e.target.value)}
-          placeholder=".env"
-          disabled={running}
-        />
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <label className="block text-xs text-fg-subtle font-medium mb-1.5 uppercase tracking-wide">Devices</label>
+          <select
+            className="w-full bg-surface-2 border border-border-strong text-fg text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/30 transition-all"
+            value={options.devices}
+            onChange={(e) => toggle('devices', e.target.value)}
+            disabled={running}
+          >
+            {['desktop', 'mobile', 'tablet', 'all'].map((d) => <option key={d} value={d}>{d}</option>)}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs text-fg-subtle font-medium mb-1.5 uppercase tracking-wide">Env file</label>
+          <input
+            type="text"
+            className="w-full bg-surface-2 border border-border-strong text-fg text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/30 font-mono transition-all"
+            value={options.env ?? ''}
+            onChange={(e) => toggle('env', e.target.value)}
+            placeholder=".env"
+            disabled={running}
+          />
+        </div>
       </div>
 
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         {(
           [
-            { key: 'disableCors', label: 'Disable CORS' },
-            { key: 'heal', label: 'Self-healing' },
-            { key: 'visual', label: 'Visual mode (screenshots)' },
-            { key: 'headless', label: 'Headless browser' },
-          ] as { key: keyof RunOptions; label: string }[]
-        ).map(({ key, label }) => (
-          <label key={key} className="flex items-center gap-2.5 cursor-pointer group">
+            { key: 'heal', label: 'Self-healing', hint: 'ask before fixing' },
+            { key: 'disableCors', label: 'Disable CORS', hint: 'for local dev' },
+            { key: 'visual', label: 'Visual mode', hint: 'screenshot analysis' },
+            { key: 'headless', label: 'Headless browser', hint: 'no window' },
+          ] as { key: keyof RunOptions; label: string; hint: string }[]
+        ).map(({ key, label, hint }) => (
+          <label key={key} className="flex items-center gap-2.5 cursor-pointer group py-0.5">
             <input
               type="checkbox"
               className="w-3.5 h-3.5 rounded accent-violet-500"
@@ -104,11 +107,12 @@ export default function RunPanel({ onStart, onStop, status, watchMode, onWatchTo
               disabled={running}
             />
             <span className="text-sm text-fg-muted group-hover:text-fg transition-colors">{label}</span>
+            <span className="text-[10px] text-fg-subtle ml-auto">{hint}</span>
           </label>
         ))}
       </div>
 
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2.5 pt-1 border-t border-border/50">
         <label className="flex items-center gap-2.5 cursor-pointer group flex-1">
           <input
             type="checkbox"
@@ -127,18 +131,18 @@ export default function RunPanel({ onStart, onStop, status, watchMode, onWatchTo
         )}
       </div>
 
-      <div className="pt-1">
+      <div>
         {!running ? (
           <button
             onClick={() => onStart(filePath, { ...options, watch: watchMode })}
-            className="w-full py-2.5 rounded-lg bg-accent hover:bg-accent-hover text-white font-semibold text-sm transition-colors"
+            className="w-full py-2.5 rounded-lg bg-accent hover:bg-accent-hover text-white font-semibold text-sm transition-all active:scale-[0.98] shadow-subtle hover:shadow-card"
           >
             ▶ Run Tests
           </button>
         ) : (
           <button
             onClick={onStop}
-            className="w-full py-2.5 rounded-lg bg-red-700 hover:bg-red-600 text-white font-semibold text-sm transition-colors"
+            className="w-full py-2.5 rounded-lg bg-red-700 hover:bg-red-600 text-white font-semibold text-sm transition-all active:scale-[0.98]"
           >
             ■ Stop
           </button>

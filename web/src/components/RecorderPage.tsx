@@ -254,6 +254,14 @@ export default function RecorderPage() {
     setSteps((prev) => prev.filter((s) => s.id !== id));
   }
 
+  function insertAssertAt(index: number): void {
+    setSteps((prev) => {
+      const next = [...prev];
+      next.splice(index + 1, 0, { id: `assert-${Date.now()}`, text: '- Assert: ' });
+      return next;
+    });
+  }
+
   async function handleSave(): Promise<void> {
     if (!content) return;
     setSaveError(null);
@@ -310,7 +318,7 @@ export default function RecorderPage() {
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-5rem)] gap-3">
+    <div className="flex flex-col h-[calc(100vh-6rem)] gap-3">
       {/* Controls bar */}
       <div className="shrink-0 bg-surface border border-border rounded-lg p-4">
         {status === 'idle' ? (
@@ -456,26 +464,35 @@ export default function RecorderPage() {
                   </p>
                 ) : (
                   steps.map((step, i) => (
-                    <div key={step.id} className="flex items-center gap-1.5 group rounded hover:bg-surface-2/60 px-1 py-1">
-                      <span className="text-fg-subtle shrink-0 w-4 text-right tabular-nums text-xs font-mono">
-                        {i + 1}
-                      </span>
-                      <input
-                        className="flex-1 bg-transparent font-mono text-xs text-fg-muted focus:outline-none focus:bg-surface-2 rounded px-1 py-0.5 min-w-0"
-                        value={step.text}
-                        onChange={(e) => {
-                          updateStep(step.id, e.target.value);
-                          // keep save state fresh
-                          setSaved(false);
-                        }}
-                      />
-                      <button
-                        onClick={() => deleteStep(step.id)}
-                        className="shrink-0 text-fg-subtle hover:text-danger text-xs px-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
-                        title="Remove step"
-                      >
-                        ✕
-                      </button>
+                    <div key={step.id}>
+                      <div className="flex items-center gap-1.5 group rounded hover:bg-surface-2/60 px-1 py-1">
+                        <span className="text-fg-subtle shrink-0 w-4 text-right tabular-nums text-xs font-mono">
+                          {i + 1}
+                        </span>
+                        <input
+                          className="flex-1 bg-transparent font-mono text-xs text-fg-muted focus:outline-none focus:bg-surface-2 rounded px-1 py-0.5 min-w-0"
+                          value={step.text}
+                          onChange={(e) => {
+                            updateStep(step.id, e.target.value);
+                            setSaved(false);
+                          }}
+                        />
+                        <button
+                          onClick={() => deleteStep(step.id)}
+                          className="shrink-0 text-fg-subtle hover:text-danger text-xs px-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                          title="Remove step"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <div className="flex justify-center opacity-0 hover:opacity-100 transition-opacity h-3 group/add relative">
+                        <button
+                          onClick={() => insertAssertAt(i)}
+                          className="absolute -translate-y-1/2 top-1/2 text-[10px] text-fg-subtle hover:text-success bg-surface border border-border-strong hover:border-success/50 px-2 py-0.5 rounded transition-colors"
+                        >
+                          + assert
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}

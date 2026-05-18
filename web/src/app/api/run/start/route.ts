@@ -40,6 +40,7 @@ export async function POST(req: NextRequest) {
   if (options.disableCors) args.push('--disable-cors');
   if (options.visual) args.push('--visual');
   if (!options.heal) args.push('--no-heal');
+  if (options.heal) args.push('--heal-confirm');
   if (options.watch) args.push('--watch');
   if (options.network) args.push('--network', options.network);
   if (options.tag) args.push('--tag', options.tag);

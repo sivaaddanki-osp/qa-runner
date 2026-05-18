@@ -41,14 +41,17 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="min-h-screen flex flex-col bg-app text-fg font-sans">
         <ThemeProvider>
-          <header className="border-b border-border bg-surface/70 backdrop-blur-xl sticky top-0 z-50">
-            <div className="max-w-screen-2xl mx-auto px-6 flex items-center gap-8 h-16">
-              <div className="flex items-baseline gap-2">
-                <span className="font-serif text-xl tracking-tight text-fg leading-none">
-                  qa<span className="text-accent">·</span>runner
+          <header className="border-b border-border bg-surface/80 backdrop-blur-2xl sticky top-0 z-50">
+            <div className="max-w-screen-2xl mx-auto px-6 flex items-center gap-8 h-14">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-lg bg-accent/15 border border-accent/25 flex items-center justify-center">
+                  <span className="text-accent text-sm font-bold font-serif">Q</span>
+                </div>
+                <span className="font-serif font-semibold text-lg tracking-tight text-fg leading-none">
+                  qa<span className="text-accent font-normal">runner</span>
                 </span>
-                <span className="text-fg-subtle text-[10px] font-mono uppercase tracking-[0.15em]">
-                  v0.1
+                <span className="text-fg-subtle/60 text-[9px] font-mono uppercase tracking-[0.18em] border border-border rounded px-1.5 py-0.5 ml-0.5">
+                  beta
                 </span>
               </div>
               <TabNav />
@@ -57,7 +60,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               </div>
             </div>
           </header>
-          <main className="flex-1 max-w-screen-2xl mx-auto w-full px-6 py-8 animate-fade-in">
+          <main className="flex-1 max-w-screen-2xl mx-auto w-full px-6 py-5 animate-fade-in">
             {children}
           </main>
         </ThemeProvider>

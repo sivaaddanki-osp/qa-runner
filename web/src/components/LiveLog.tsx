@@ -26,27 +26,27 @@ export default function LiveLog({ lines, running }: { lines: LogLine[]; running:
 
   return (
     <div className="bg-app flex flex-col h-full">
-      <div className="shrink-0 flex items-center justify-between px-4 py-2 border-b border-border bg-surface">
-        <span className="text-xs text-fg-subtle font-mono">console output</span>
-        <div className="flex items-center gap-3">
+      <div className="shrink-0 flex items-center justify-between px-4 py-2 border-b border-border bg-surface/80">
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-fg-subtle font-semibold uppercase tracking-wider">Console</span>
           {lines.length > 0 && (
-            <span className="text-xs text-fg-subtle font-mono">{lines.length} lines</span>
-          )}
-          {running && (
-            <span className="flex items-center gap-1.5 text-xs text-accent">
-              <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-ping" />
-              running
-            </span>
+            <span className="text-[10px] text-fg-subtle font-mono bg-surface-2 px-1.5 py-0.5 rounded">{lines.length}</span>
           )}
         </div>
+        {running && (
+          <span className="flex items-center gap-1.5 text-[11px] text-accent font-medium">
+            <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
+            running
+          </span>
+        )}
       </div>
-      <div className="log-scroll flex-1 overflow-y-auto p-3 font-mono text-xs leading-relaxed">
+      <div className="log-scroll flex-1 overflow-y-auto p-3 font-mono text-[11px] leading-[1.7]">
         {lines.length === 0 && (
-          <span className="text-fg-subtle">Waiting for output…</span>
+          <span className="text-fg-subtle">Waiting for output...</span>
         )}
         {lines.map((line, i) => (
-          <div key={i} className="flex gap-2 hover:bg-surface/60 px-1 rounded">
-            <span className="text-fg-subtle shrink-0 select-none tabular-nums">{line.ts}</span>
+          <div key={i} className="flex gap-2 hover:bg-surface/40 px-1 rounded">
+            <span className="text-fg-subtle/60 shrink-0 select-none tabular-nums">{line.ts}</span>
             <span className={colorText(line.text)}>{line.text || '\u00A0'}</span>
           </div>
         ))}

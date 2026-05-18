@@ -47,6 +47,30 @@ const config: Config = {
           '0%': { opacity: '0', transform: 'translateY(4px)' },
           '100%': { opacity: '1', transform: 'translateY(0)' },
         },
+        'slide-up': {
+          '0%': { opacity: '0', transform: 'translateY(12px)' },
+          '100%': { opacity: '1', transform: 'translateY(0)' },
+        },
+        'slide-in-right': {
+          '0%': { opacity: '0', transform: 'translateX(8px)' },
+          '100%': { opacity: '1', transform: 'translateX(0)' },
+        },
+        'scale-in': {
+          '0%': { opacity: '0', transform: 'scale(0.95)' },
+          '100%': { opacity: '1', transform: 'scale(1)' },
+        },
+        'pulse-soft': {
+          '0%, 100%': { opacity: '1' },
+          '50%': { opacity: '0.7' },
+        },
+        'glow-green': {
+          '0%, 100%': { boxShadow: '0 0 8px -2px rgba(74,222,128,0.15)' },
+          '50%': { boxShadow: '0 0 16px -2px rgba(74,222,128,0.3)' },
+        },
+        'glow-red': {
+          '0%, 100%': { boxShadow: '0 0 8px -2px rgba(248,113,113,0.15)' },
+          '50%': { boxShadow: '0 0 16px -2px rgba(248,113,113,0.3)' },
+        },
         shimmer: {
           '0%': { backgroundPosition: '-200% 0' },
           '100%': { backgroundPosition: '200% 0' },
@@ -54,6 +78,12 @@ const config: Config = {
       },
       animation: {
         'fade-in': 'fade-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both',
+        'slide-up': 'slide-up 350ms cubic-bezier(0.2, 0.8, 0.2, 1) both',
+        'slide-in-right': 'slide-in-right 300ms cubic-bezier(0.2, 0.8, 0.2, 1) both',
+        'scale-in': 'scale-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both',
+        'pulse-soft': 'pulse-soft 2s ease-in-out infinite',
+        'glow-green': 'glow-green 2s ease-in-out infinite',
+        'glow-red': 'glow-red 2s ease-in-out infinite',
         shimmer: 'shimmer 2.2s linear infinite',
       },
     },

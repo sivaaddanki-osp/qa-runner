@@ -63,9 +63,9 @@ export default function TestCard({
   }, [status]);
 
   const borderColor =
-    status === 'pass' ? 'border-green-800/50' :
-    status === 'fail' ? 'border-red-800/60 shadow-[0_0_0_1px_rgba(239,68,68,0.1)]' :
-    status === 'running' ? 'border-violet-700/60' :
+    status === 'pass' ? 'border-green-800/50 animate-glow-green' :
+    status === 'fail' ? 'border-red-800/60 animate-glow-red' :
+    status === 'running' ? 'border-violet-700/60 shadow-[0_0_16px_-4px_rgba(167,139,250,0.15)]' :
     'border-border';
 
   const hasSteps = (result?.steps?.length ?? 0) > 0;
@@ -92,13 +92,13 @@ export default function TestCard({
   }
 
   return (
-    <div ref={cardRef} className={`rounded-lg border ${borderColor} bg-surface/60 overflow-hidden transition-shadow`}>
+    <div ref={cardRef} className={`rounded-xl border ${borderColor} bg-surface/60 overflow-hidden transition-all animate-slide-up`}>
       <div
         className="w-full flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-surface-2/60 transition-colors"
         onClick={() => setExpanded(!expanded)}
       >
         <StatusBadge status={status} />
-        <span className="flex-1 font-medium text-sm text-fg truncate">{testName}</span>
+        <span className="flex-1 font-serif font-semibold text-[15px] text-fg truncate tracking-tight">{testName}</span>
 
         {isFlaky && (
           <span className="text-amber-400 text-[10px] bg-amber-900/40 border border-amber-700/50 px-1.5 py-0.5 rounded font-semibold shrink-0">
@@ -140,7 +140,7 @@ export default function TestCard({
       </div>
 
       {expanded && (
-        <div className="border-t border-border p-3 space-y-1">
+        <div className="border-t border-border p-3 space-y-1 animate-fade-in">
           {/* Live steps while running */}
           {status === 'running' && hasLiveSteps && (
             <div className="space-y-1 mb-2">
@@ -199,7 +199,7 @@ export default function TestCard({
           )}
 
           {/* Self-heal */}
-          {healSuggestion && status === 'fail' && (
+          {healSuggestion && (
             <SelfHealDiff
               original={healSuggestion.originalStep}
               healed={healSuggestion.healedStep}

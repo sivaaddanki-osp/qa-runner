@@ -67,30 +67,23 @@ base_url: http://localhost:3001
 tags: [recorded]
 ---
 
+---
+suite: Recorded Session
+base_url: http://localhost:3001
+tags: [recorded]
+---
+
 ## Test: Recorded Flow
 priority: medium
 
 - Navigate to /
-- Navigate to /
-- Navigate to /main-dashboard
-- Navigate to /auth-logout
-- Navigate to /auth-logout
-- Navigate to /auth-logout
-- Navigate to /auth-logout
 - Navigate to /auth-login
-- Navigate to /auth-login
-- Navigate to /auth-login
-- Navigate to /auth-login
-- Click: Enter your email
 - Click: Enter your email
 - Fill Enter your email: REDACTED_EMAIL
 - Click: Enter your password
 - Fill Enter your password: REDACTED_PASSWORD
 - Click: Sign in
 - Navigate to /main-dashboard
-- Click: Image Studio
-- Navigate to /image-studio/furniture-studio
-- Click: Stage a room
-- Click: Stage a room
+- Click: Fashion
 - Screenshot: end-state
-- Assert: Stage a room is visible
+

@@ -188,7 +188,16 @@ export type SSEEvent =
   | { type: 'watch_trigger'; runId: string; changedFile: string }
   | { type: 'keepalive' }
   | { type: 'recorder_step'; sessionId: string; stepMarkdown: string }
-  | { type: 'recorder_done'; sessionId: string; content: string };
+  | { type: 'recorder_done'; sessionId: string; content: string }
+  | {
+      type: 'self_heal_proposed';
+      runId: string;
+      testName: string;
+      original: string;
+      healed: string;
+      explanation: string;
+    }
+  | { type: 'live_screenshot'; runId: string; screenshotPath: string };
 
 // ── Log line (web-only) ───────────────────────────────────────────────────────
 export interface LogLine {

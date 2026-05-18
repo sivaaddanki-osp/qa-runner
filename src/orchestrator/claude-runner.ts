@@ -69,12 +69,36 @@ export class ClaudeRunner {
 
   private selfHealer: SelfHealer;
 
-  constructor(screenshotDir: string, visualMode = false, healEnabled = true) {
+  private healConfirm: boolean;
+
+  constructor(screenshotDir: string, visualMode = false, healEnabled = true, healConfirm = false) {
     this.screenshotDir = screenshotDir;
     this.visualMode = visualMode;
     this.healEnabled = healEnabled;
+    this.healConfirm = healConfirm;
     this.selfHealer = new SelfHealer();
     mkdirSync(screenshotDir, { recursive: true });
+  }
+
+  private waitForHealApproval(): Promise<boolean> {
+    return new Promise((resolve) => {
+      const handler = (data: Buffer): void => {
+        const line = data.toString().trim();
+        if (line.startsWith('__HEAL_RESPONSE__:')) {
+          process.stdin.removeListener('data', handler);
+          process.stdin.pause();
+          resolve(line.includes('approve'));
+        }
+      };
+      process.stdin.resume();
+      process.stdin.on('data', handler);
+      // Timeout after 120s — don't block the runner forever
+      setTimeout(() => {
+        process.stdin.removeListener('data', handler);
+        process.stdin.pause();
+        resolve(false);
+      }, 120000);
+    });
   }
 
   async runTest(
@@ -103,6 +127,15 @@ export class ClaudeRunner {
       try {
         // Execute the browser action
         await this.executeStep(engine, step, baseUrl);
+
+        // Always capture a live frame for the web UI preview
+        try {
+          const liveFrame = await engine.screenshot();
+          const livePath = this.saveScreenshot(liveFrame, `${test.name}-live-${stepResults.length}`);
+          process.stdout.write(`__LIVE_SCREENSHOT__:${livePath}\n`);
+        } catch {
+          // Non-critical — don't break the run if frame capture fails
+        }
 
         if (this.visualMode) {
           // Visual mode: screenshot after every step, Claude Vision for assert/screenshot
@@ -207,17 +240,33 @@ export class ClaudeRunner {
           if (this.healEnabled && screenshotBase64) {
             const healResult = await this.selfHealer.healStep(step, error, screenshotBase64);
             if (healResult.healed && healResult.newStep) {
-              process.stdout.write(
-                `  ⚡ Self-heal: "${step.raw}" → "${healResult.newStep.raw}" (${healResult.explanation ?? 'selector may have changed'})\n`,
-              );
-              try {
-                await this.executeStep(engine, healResult.newStep, baseUrl);
-                status = 'pass';
-                error = undefined;
-                stepResultHealed = true;
-                process.stdout.write(`  ✓ Healed and recovered\n`);
-              } catch {
-                process.stdout.write(`  ✗ Heal attempt failed\n`);
+              let approved = true;
+              if (this.healConfirm) {
+                // Emit proposal and wait for user approval
+                const proposal = JSON.stringify({
+                  original: step.raw,
+                  healed: healResult.newStep.raw,
+                  explanation: healResult.explanation ?? 'selector may have changed',
+                });
+                process.stdout.write(`__HEAL_PROPOSED__:${proposal}\n`);
+                approved = await this.waitForHealApproval();
+              }
+
+              if (approved) {
+                process.stdout.write(
+                  `  ⚡ Self-heal: "${step.raw}" → "${healResult.newStep.raw}" (${healResult.explanation ?? 'selector may have changed'})\n`,
+                );
+                try {
+                  await this.executeStep(engine, healResult.newStep, baseUrl);
+                  status = 'pass';
+                  error = undefined;
+                  stepResultHealed = true;
+                  process.stdout.write(`  ✓ Healed and recovered\n`);
+                } catch {
+                  process.stdout.write(`  ✗ Heal attempt failed\n`);
+                }
+              } else {
+                process.stdout.write(`  — Self-heal declined by user\n`);
               }
             }
           }

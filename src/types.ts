@@ -176,4 +176,5 @@ export interface CLIOptions {
   disableCors: boolean;
   visual: boolean;
   heal: boolean;
+  healConfirm: boolean;
 }

@@ -15,20 +15,20 @@ export default function FilterTabs({ filter, counts, onChange }: Props) {
   ];
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-0.5 bg-surface-2/40 rounded-lg p-0.5">
       {tabs.map((tab) => (
         <button
           key={tab.key}
           onClick={() => onChange(tab.key)}
-          className={`px-3 py-1 rounded border text-xs font-medium transition-colors flex items-center gap-1.5 ${
+          className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-all flex items-center gap-1.5 ${
             filter === tab.key
-              ? tab.activeClass
-              : 'border-transparent text-fg-subtle hover:text-fg-muted hover:bg-surface-2/60'
+              ? `${tab.activeClass} shadow-subtle`
+              : 'text-fg-subtle hover:text-fg-muted hover:bg-surface/50'
           }`}
         >
           {tab.label}
           {tab.count > 0 && (
-            <span className={`font-mono ${filter === tab.key ? '' : tab.countClass}`}>{tab.count}</span>
+            <span className={`font-mono text-[11px] ${filter === tab.key ? '' : tab.countClass}`}>{tab.count}</span>
           )}
         </button>
       ))}

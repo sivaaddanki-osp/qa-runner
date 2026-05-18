@@ -14,18 +14,18 @@ export default function ScreenshotModal({ url, onClose }: { url: string | null; 
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-8"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-8 animate-fade-in"
       onClick={onClose}
     >
       <div className="relative max-w-5xl max-h-full" onClick={(e) => e.stopPropagation()}>
         <button
           onClick={onClose}
-          className="absolute -top-3 -right-3 z-10 w-7 h-7 rounded-full bg-surface-3 text-fg hover:bg-surface-3 flex items-center justify-center text-sm"
+          className="absolute -top-3 -right-3 z-10 w-8 h-8 rounded-full bg-surface border border-border-strong text-fg-muted hover:text-fg flex items-center justify-center text-sm shadow-pop transition-colors"
         >
           ✕
         </button>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={url} alt="screenshot" className="max-h-[85vh] rounded-lg shadow-2xl" />
+        <img src={url} alt="screenshot" className="max-h-[85vh] rounded-xl shadow-pop border border-border/50" />
       </div>
     </div>
   );

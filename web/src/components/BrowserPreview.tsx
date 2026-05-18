@@ -69,28 +69,11 @@ export default function BrowserPreview({
   const sessionIdRef = useRef<string | null>(null);
   const pollingActiveRef = useRef(false);
 
-  // Start session on mount
+  const [launching, setLaunching] = useState(false);
+
+  // Cleanup session on unmount
   useEffect(() => {
-    let cancelled = false;
-
-    async function startSession(): Promise<void> {
-      try {
-        const res = await fetch('/api/preview/start', { method: 'POST' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const { sessionId: sid } = (await res.json()) as { sessionId: string };
-        if (!cancelled) {
-          setSessionId(sid);
-          sessionIdRef.current = sid;
-        }
-      } catch (err) {
-        if (!cancelled) setError(`Failed to start preview: ${String(err)}`);
-      }
-    }
-
-    void startSession();
-
     return () => {
-      cancelled = true;
       const sid = sessionIdRef.current;
       if (sid) {
         void fetch('/api/preview/stop', {
@@ -102,6 +85,22 @@ export default function BrowserPreview({
       }
     };
   }, []);
+
+  async function startSession(): Promise<void> {
+    setLaunching(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/preview/start', { method: 'POST' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const { sessionId: sid } = (await res.json()) as { sessionId: string };
+      setSessionId(sid);
+      sessionIdRef.current = sid;
+    } catch (err) {
+      setError(`Failed to start preview: ${String(err)}`);
+    } finally {
+      setLaunching(false);
+    }
+  }
 
   // Poll screenshots once sessionId is ready
   useEffect(() => {
@@ -291,7 +290,21 @@ export default function BrowserPreview({
         {/* Screenshot area */}
         <div className="relative flex-1 overflow-hidden flex items-center justify-center bg-surface">
           {!isReady && (
-            <div className="text-fg-subtle text-sm font-mono">Starting browser…</div>
+            <div className="flex flex-col items-center gap-4 text-fg-subtle">
+              <div className="text-4xl opacity-20">◎</div>
+              <p className="text-sm">Launch a browser to start inspecting</p>
+              <button
+                onClick={() => void startSession()}
+                disabled={launching}
+                className="px-5 py-2 rounded-lg bg-accent hover:bg-accent-hover text-white text-sm font-semibold transition-colors disabled:opacity-50 flex items-center gap-2"
+              >
+                {launching ? (
+                  <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                ) : null}
+                {launching ? 'Launching...' : 'Launch Browser'}
+              </button>
+              {error && <p className="text-danger text-xs">{error}</p>}
+            </div>
           )}
           {isReady && !screenshotUrl && (
             <div className="text-fg-subtle text-sm font-mono">Navigate to a URL to begin</div>

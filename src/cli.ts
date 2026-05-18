@@ -44,6 +44,7 @@ interface RunOpts {
   env: unknown;
   visual: unknown;
   heal: unknown;
+  healConfirm: unknown;
 }
 
 const program = new Command();
@@ -77,6 +78,7 @@ program
     false,
   )
   .option('--no-heal', 'Disable self-healing of failed steps')
+  .option('--heal-confirm', 'Require approval before self-healing (used by web UI)', false)
   .action(async (input: string | undefined, opts: RunOpts) => {
     const rawEngine = str(opts.engine, 'playwright');
     const rawFormat = str(opts.format, 'html');
@@ -94,6 +96,7 @@ program
       disableCors: opts.disableCors === true,
       visual: opts.visual === true,
       heal: opts.heal !== false,
+      healConfirm: opts.healConfirm === true,
       baseline: optStr(opts.baseline),
       network: rawNetwork && isNetworkProfile(rawNetwork) ? rawNetwork : undefined,
       notify: optStr(opts.notify),
