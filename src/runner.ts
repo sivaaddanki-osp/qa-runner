@@ -61,7 +61,12 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
   );
   const devices = resolveDevices(options.devices, options.device);
 
-  const claudeRunner = new ClaudeRunner(screenshotDir, options.visual, options.heal, options.healConfirm);
+  const claudeRunner = new ClaudeRunner(
+    screenshotDir,
+    options.visual,
+    options.heal,
+    options.healConfirm,
+  );
   const suiteResults: SuiteResult[] = [];
 
   for (const suite of suites) {
@@ -97,13 +102,6 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
             suite.config.description,
           );
           if (result.status === 'pass') passedTests.add(test.name);
-
-          const needsA11y = test.steps.some(
-            (s) => s.type === 'assert' && s.target?.toLowerCase().includes('wcag'),
-          );
-          if (needsA11y) {
-            result.a11yIssues = await engine.runA11yCheck();
-          }
 
           results.push(result);
           const icon = result.status === 'pass' ? '✓' : '✗';

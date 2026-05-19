@@ -72,6 +72,15 @@ export function parseStep(raw: string): TestStep {
     return step;
   }
 
+  const scrollMatch =
+    clean.match(/^scroll:\s*(.+)$/i) ??
+    clean.match(/^scroll\s+to\s+(.+)$/i) ??
+    clean.match(/^scroll\s+(.+)$/i);
+  if (scrollMatch) {
+    step.target = scrollMatch[1].trim();
+    return step;
+  }
+
   const hoverMatch = clean.match(/^hover:\s*(.+)$/i) ?? clean.match(/^hover\s+(.+)$/i);
   if (hoverMatch) {
     step.target = hoverMatch[1].trim();

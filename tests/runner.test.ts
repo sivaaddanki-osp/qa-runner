@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { IBrowserEngine } from '../src/engine/interface.js';
-import type { DeviceProfile, A11yIssue } from '../src/types.js';
+import type { DeviceProfile, A11yIssue, UISnapshot } from '../src/types.js';
 
 // ---------------------------------------------------------------------------
 // DeviceMatchFilter logic (extracted from runner — test the unit in isolation)
@@ -91,9 +91,19 @@ class MockBrowserEngine implements IBrowserEngine {
     return Promise.resolve();
   }
 
+  press(key: string): Promise<void> {
+    this.calls.push(`press:${key}`);
+    return Promise.resolve();
+  }
+
   screenshot(): Promise<Buffer> {
     this.calls.push('screenshot');
     return Promise.resolve(Buffer.from('fake-png'));
+  }
+
+  screenshotForEval(): Promise<{ buffer: Buffer; mediaType: 'image/jpeg' }> {
+    this.calls.push('screenshotForEval');
+    return Promise.resolve({ buffer: Buffer.from('fake-jpeg'), mediaType: 'image/jpeg' });
   }
 
   getPageSource(): Promise<string> {
@@ -102,6 +112,10 @@ class MockBrowserEngine implements IBrowserEngine {
 
   getPageUrl(): string {
     return this.url;
+  }
+
+  getAriaSnapshot(): Promise<UISnapshot> {
+    return Promise.resolve({ url: this.url, title: 'Test', ariaTree: '- generic "body"' });
   }
 
   runA11yCheck(): Promise<A11yIssue[]> {

@@ -58,6 +58,10 @@ export class ChromeEngine implements IBrowserEngine {
     return Promise.reject(new Error('ChromeEngine.screenshot: engine not launched'));
   }
 
+  screenshotForEval(): Promise<{ buffer: Buffer; mediaType: 'image/jpeg' }> {
+    return Promise.reject(new Error('ChromeEngine.screenshotForEval: engine not launched'));
+  }
+
   getPageSource(): Promise<string> {
     return Promise.reject(new Error('ChromeEngine.getPageSource: engine not launched'));
   }

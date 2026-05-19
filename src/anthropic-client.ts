@@ -9,16 +9,41 @@ function getClient(): Anthropic | null {
   return anthropicClient;
 }
 
+export type ModelTier = 'haiku' | 'sonnet';
+
+const MODEL_IDS: Record<ModelTier, string> = {
+  haiku: 'claude-haiku-4-5-20251001',
+  sonnet: 'claude-sonnet-4-6',
+};
+
+export interface ClaudeCallOptions {
+  userPrompt: string;
+  systemPrompt?: string;
+  imageBase64?: string;
+  imageMediaType?: 'image/png' | 'image/jpeg';
+  tier?: ModelTier;
+  maxTokens?: number;
+}
+
 /**
- * Calls Claude via the Anthropic SDK when ANTHROPIC_API_KEY is set (fast async HTTP),
- * or falls back to the `claude` CLI subprocess if no API key is available.
+ * Calls Claude via the Anthropic SDK when ANTHROPIC_API_KEY is set, or falls
+ * back to the `claude` CLI subprocess when no API key is available.
+ *
+ * The `systemPrompt` is sent as a cached system message (ephemeral 5-min TTL).
+ * Keep it stable across calls in a run (instructions, JSON schema, project
+ * context) so successive calls hit the cache. Put the per-call variable text
+ * (the step, the ARIA tree, the failure message) in `userPrompt`.
+ *
+ * Caching only activates above Anthropic's minimum token threshold; below it
+ * the cache_control hint is silently ignored.
  */
-export async function callClaudeApi(prompt: string, imageBase64?: string): Promise<string> {
+export async function callClaudeApi(opts: ClaudeCallOptions): Promise<string> {
+  const { userPrompt, systemPrompt, imageBase64, tier = 'sonnet', maxTokens = 1024 } = opts;
   const client = getClient();
 
-  // Fallback: no API key — use the CLI subprocess (existing behaviour)
   if (!client) {
-    return callClaudeSubprocess(prompt, imageBase64);
+    const combined = systemPrompt ? `${systemPrompt}\n\n${userPrompt}` : userPrompt;
+    return callClaudeSubprocess(combined, imageBase64);
   }
 
   const content: Anthropic.MessageParam['content'] = [];
@@ -28,17 +53,22 @@ export async function callClaudeApi(prompt: string, imageBase64?: string): Promi
       type: 'image',
       source: {
         type: 'base64',
-        media_type: 'image/png',
+        media_type: opts.imageMediaType ?? 'image/png',
         data: imageBase64,
       },
     });
   }
 
-  content.push({ type: 'text', text: prompt });
+  content.push({ type: 'text', text: userPrompt });
+
+  const system: Anthropic.TextBlockParam[] | undefined = systemPrompt
+    ? [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }]
+    : undefined;
 
   const msg = await client.messages.create({
-    model: 'claude-sonnet-4-6',
-    max_tokens: 1024,
+    model: MODEL_IDS[tier],
+    max_tokens: maxTokens,
+    ...(system ? { system } : {}),
     messages: [{ role: 'user', content }],
   });
 

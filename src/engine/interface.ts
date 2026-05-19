@@ -16,6 +16,7 @@ export interface IBrowserEngine {
   waitFor(condition: string): Promise<void>;
   press(key: string): Promise<void>;
   screenshot(name?: string): Promise<Buffer>;
+  screenshotForEval(): Promise<{ buffer: Buffer; mediaType: 'image/jpeg' }>;
   getPageSource(): Promise<string>;
   getPageUrl(): string;
   getAriaSnapshot(): Promise<UISnapshot>;

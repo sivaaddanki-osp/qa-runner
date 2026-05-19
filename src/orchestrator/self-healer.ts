@@ -35,13 +35,12 @@ export class SelfHealer {
     error: string,
     screenshotBase64: string,
   ): Promise<{ healed: boolean; newStep?: TestStep; explanation?: string }> {
-    const prompt = `A test step failed and needs healing. Look at the screenshot and suggest a corrected step.
+    const systemPrompt = `You repair failed QA test steps by inspecting a screenshot of the page at the moment of failure.
 
-Original step: "${step.raw}"
-Error: "${error}"
+If the screenshot reveals the correct element or updated wording, propose a healed step in the same syntax as the original (e.g. "- Click: updated button text"). If you cannot confidently identify a fix, set healed=false.
 
-If you can identify the correct element or updated wording from the screenshot, suggest a healed step.
-Respond in JSON only:
+Respond with ONLY a fenced JSON block in this exact shape — no prose, no preamble:
+
 \`\`\`json
 {
   "healed": true | false,
@@ -50,7 +49,14 @@ Respond in JSON only:
 }
 \`\`\``;
 
-    const text = await callClaudeApi(prompt, screenshotBase64);
+    const userPrompt = `Original step: "${step.raw}"\nError: "${error}"`;
+
+    const text = await callClaudeApi({
+      tier: 'sonnet',
+      systemPrompt,
+      userPrompt,
+      imageBase64: screenshotBase64,
+    });
     const suggestion = parseHealResponse(text);
 
     if (!suggestion.healed || !suggestion.newStep) return { healed: false };
