@@ -37,6 +37,13 @@ function emit(obj: Record<string, unknown>): void {
 async function main(): Promise<void> {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+
+  // Under tsx/esbuild (keepNames), functions passed to page.evaluate are serialized with
+  // injected `__name(...)` helper calls that don't exist in the browser, producing
+  // "ReferenceError: __name is not defined". Polyfill it as a no-op identity. Passed as a
+  // string so esbuild cannot re-inject `__name` into the polyfill itself.
+  await context.addInitScript('globalThis.__name = globalThis.__name || ((fn) => fn);');
+
   const page = await context.newPage();
 
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
