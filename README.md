@@ -1,470 +1,508 @@
 # qa-runner
 
-**AI-powered visual QA automation — write tests in Markdown, let Claude evaluate them.**
+**AI-powered visual QA automation. Write tests in plain English, let Claude drive the browser, catch the bugs, and explain what went wrong.**
 
-qa-runner reads `.qa.md` test files written in plain English, drives a real browser via Playwright, and uses Claude to interpret steps, detect visual anomalies, and produce rich HTML reports. No code required to write tests.
+qa-runner reads `.qa.md` test files (Markdown + a little YAML), drives a real browser via Playwright, and uses Claude to evaluate assertions against the live page — no CSS selectors, no XPath, no test code. It produces a rich HTML report with per-step pass/fail, anomaly screenshots, accessibility violations, and visual-regression diffs.
+
+```markdown
+---
+suite: Login Flow
+base_url: https://app.example.com
+---
+
+## Test: Valid Login
+- Navigate to /login
+- Fill email: user@example.com
+- Fill password: secret
+- Click: Sign In
+- Assert: Dashboard is visible
+- Assert: User name shown in header
+- Screenshot: post-login
+```
+
+That's the entire test. No selectors. No code.
 
 ---
 
-## Table of Contents
+## Table of contents
 
 - [Features](#features)
-- [Installation](#installation)
-- [Quick Start](#quick-start)
-- [Writing Tests](#writing-tests)
-  - [Frontmatter](#frontmatter)
-  - [Test Cases](#test-cases)
-  - [Step Reference](#step-reference)
-- [CLI Reference](#cli-reference)
-  - [run](#run-default)
-  - [generate](#generate)
-  - [record](#record)
-- [Device Profiles](#device-profiles)
+- [How it works](#how-it-works)
+  - [Architecture](#architecture)
+  - [Execution flow](#execution-flow)
+  - [The AI evaluation pipeline](#the-ai-evaluation-pipeline)
+- [AI provider: current state & future direction](#ai-provider-current-state--future-direction)
+- [Getting started on a fresh machine (end-to-end)](#getting-started-on-a-fresh-machine-end-to-end)
+- [Writing tests — the `.qa.md` format](#writing-tests--the-qamd-format)
+- [CLI reference](#cli-reference)
+- [Device profiles](#device-profiles)
 - [Reports](#reports)
-- [Features In Depth](#features-in-depth)
-  - [AI Anomaly Detection](#ai-anomaly-detection)
-  - [Self-Healing Tests](#self-healing-tests)
-  - [Accessibility Testing](#accessibility-testing)
-  - [Regression Testing](#regression-testing)
-  - [Watch Mode](#watch-mode)
-  - [Network Emulation](#network-emulation)
-  - [Authentication Caching](#authentication-caching)
-  - [Notifications](#notifications)
-- [Configuration](#configuration)
-- [Project Structure](#project-structure)
+- [Optional: web dashboard](#optional-web-dashboard)
+- [Project structure](#project-structure)
+- [Development](#development)
+- [Environment variables](#environment-variables)
+- [Roadmap / next steps](#roadmap--next-steps)
+- [Known limitations](#known-limitations)
+- [License](#license)
 
 ---
 
 ## Features
 
-| Feature | Description |
-|---|---|
-| **Natural-language tests** | Write test steps in plain English inside `.qa.md` files |
-| **AI step interpretation** | Claude reads the screenshot and evaluates each assertion |
-| **Anomaly detection** | Claude flags visual/functional issues independent of pass/fail |
-| **Self-healing** | On failure, Claude suggests the corrected step text |
-| **Multi-device** | Run against desktop, mobile, and tablet profiles in one command |
-| **Accessibility** | Built-in WCAG AA checks via axe-core |
-| **Regression diffs** | Pixel-level comparison against a baseline with diff overlays |
-| **Rich HTML reports** | Device matrix, anomaly gallery, lightbox screenshots, a11y violations |
-| **Watch mode** | Re-run tests automatically when files change |
-| **Network emulation** | Simulate fast, slow-3G, or offline conditions |
-| **Test generation** | Point at a URL and have Claude write the `.qa.md` for you |
-| **Test recording** | Record a browser session and export it as a `.qa.md` |
-| **Notifications** | Post results to Slack or Microsoft Teams |
+- **Plain-English tests** — natural-language steps in Markdown, a YAML config header, zero programming.
+- **AI page evaluation** — Claude interprets the page's accessibility tree + a distilled DOM element layer to judge assertions, instead of brittle selectors.
+- **Anomaly detection** — Claude flags visual/functional issues independently of pass/fail.
+- **Self-healing** — on a failed step, Claude diagnoses the page and proposes a corrected step (auto-applied or confirm-first).
+- **Multi-device matrix** — run one test across Desktop, iPhone, Pixel, and iPad in a single command.
+- **Accessibility checks** — `axe-core` WCAG 2 A/AA scan; violations surface in the report.
+- **Visual regression** — pixel-level diffs (`pixelmatch`) against stored baselines.
+- **Network emulation** — throttle a suite to `slow-3g` or `offline`.
+- **Auth caching** — log in once, reuse the session across runs.
+- **Test generation & recording** — generate a `.qa.md` from a URL, or record browser actions into one.
+- **Watch mode** — re-run on file change with a debounce for tight authoring loops.
+- **Slack / Teams alerts** — post pass/fail summaries to a webhook.
+- **Rich reports** — HTML (default), JSON, or Markdown.
 
 ---
 
-## Installation
+## How it works
 
-```bash
-npm install -g qa-runner
+### Architecture
+
+The orchestrator only ever talks to the `IBrowserEngine` contract and the AI client — it never imports Playwright or the AI SDK directly. This is what makes the browser engine and (in future) the AI provider swappable.
+
+```mermaid
+flowchart TD
+    CLI["cli.ts<br/>(commander)"] --> Runner["runner.ts<br/>suite + device orchestration"]
+    Runner --> Parser["parser/<br/>.qa.md → TestSuite"]
+    Runner --> Engine["IBrowserEngine"]
+    Runner --> Orch["orchestrator/<br/>ClaudeRunner"]
+
+    Engine --> PW["PlaywrightEngine<br/>(Chromium)"]
+    Engine -.future.-> Chrome["ChromeEngine<br/>(stub)"]
+
+    Orch --> AIClient["anthropic-client.ts<br/>(AI abstraction)"]
+    AIClient -->|"ANTHROPIC_API_KEY set"| SDK["@anthropic-ai/sdk<br/>(hosted API)"]
+    AIClient -->|"no key (default)"| CC["claude CLI subprocess<br/>(local Claude Code)"]
+
+    Orch --> Healer["self-healer.ts"]
+    Runner --> Reporter["reporter/<br/>HTML · JSON · Markdown"]
+    Reporter --> Report["qa-report.html"]
 ```
 
-Requires Node.js 18+ and an Anthropic API key:
+### Execution flow
+
+```mermaid
+flowchart LR
+    A["📄 Parse .qa.md<br/>YAML + steps"] --> B["🖥️ Resolve devices<br/>desktop / mobile / tablet"]
+    B --> C["🌐 Launch browser<br/>Playwright Chromium"]
+    C --> D["▶ Execute step<br/>navigate · click · fill · scroll"]
+    D --> E{"Assert<br/>step?"}
+    E -->|no| D
+    E -->|yes| F["📸 Capture page snapshot<br/>ARIA + DOM elements"]
+    F --> G["🤖 Claude evaluates<br/>pass / fail / anomaly"]
+    G --> H{"Failed?"}
+    H -->|yes| I["🔧 Self-heal<br/>diagnose + retry"]
+    H -->|no| D
+    I --> D
+    D --> J["📊 Report<br/>HTML + JSON + anomalies"]
+```
+
+Key performance behaviours:
+
+- **Pipelined evals** — the browser action runs immediately; for `Assert` steps the page snapshot is captured and sent to Claude **in the background**, so the next browser step starts without waiting for the API.
+- **Batch asserts** — consecutive `Assert` steps share one snapshot and one Claude call.
+- **Model tiering** — Haiku for fast ARIA/DOM-logic asserts; Sonnet for visual anomaly detection and failure diagnosis.
+- **Prompt caching** — the stable system prompt is cached (5-min TTL) so repeat calls are cheaper.
+
+### The AI evaluation pipeline
+
+For each assertion, qa-runner captures an **enriched page snapshot** and feeds it to Claude. The snapshot is the ARIA accessibility tree **plus** a compact, curated list of interactive DOM elements (selectors like `id` / `class` / `data-testid`, form values, visibility, and disabled/checked state) — richer than ARIA alone, which matters because some elements are hard to identify from the accessibility tree. The snapshot is **cached** and reused until a DOM-mutating action invalidates it.
+
+```mermaid
+sequenceDiagram
+    participant O as ClaudeRunner
+    participant E as PlaywrightEngine
+    participant Cache as Snapshot cache
+    participant AI as AI client
+
+    O->>E: getPageSnapshot()
+    alt cache clean
+        E->>Cache: return cached snapshot
+    else cache dirty
+        E->>E: ariaSnapshot() + single page.evaluate() DOM walk
+        E->>Cache: store (mark clean)
+    end
+    E-->>O: { url, title, ariaTree, elements[] }
+    O->>AI: system prompt (cached) + snapshot + assertion(s)
+    AI-->>O: JSON { status, explanation, anomaly, ... }
+    Note over O,E: next click/fill/navigate/etc. → invalidate cache
+```
+
+`Assert: page passes WCAG AA` is special-cased: instead of Claude, it injects `axe-core` and runs a WCAG 2 A/AA audit, failing on serious/critical violations.
+
+---
+
+## AI provider: current state & future direction
+
+> **Today qa-runner runs Claude locally.** By default — when no `ANTHROPIC_API_KEY` is set — it shells out to your locally-installed **`claude` CLI (Claude Code)** as a subprocess (`src/claude-code-client.ts`) and uses your existing local Claude Code authentication. If `ANTHROPIC_API_KEY` **is** set, it instead calls the hosted **Anthropic SDK** (`@anthropic-ai/sdk`) directly (`src/anthropic-client.ts`). Both paths sit behind a single function, `callClaudeApi()`.
+
+**This dual setup is intentionally a stopgap.** It exists so the tool works whether or not you have an API key, but it has rough edges:
+
+- The local `claude` CLI path currently launches the subprocess with `--dangerously-skip-permissions` and feeds it untrusted page content. **Treat the keyless local path as a convenience for trusted, local development only.** Prefer an API key for anything beyond that.
+- The local path is also less reliable than the API for structured (JSON) output, since it drives a full agent rather than a single model call.
+
+**Planned direction:** consolidate onto a single, explicit **API-key-based path**, then generalise `callClaudeApi()` into a **pluggable AI-provider interface** (`AIProvider`) so the model/vendor (Anthropic, a local model, or another provider) becomes configurable — the same way `IBrowserEngine` already makes the browser swappable. Until then, **set `ANTHROPIC_API_KEY`** for reliable, production-grade runs.
+
+---
+
+## Getting started on a fresh machine (end-to-end)
+
+These steps take a brand-new machine (Windows, macOS, or Linux) from nothing to a passing test run.
+
+### 1. Prerequisites
+
+| Tool | Version | Check |
+|------|---------|-------|
+| **Node.js** | 18+ (20 LTS recommended) | `node --version` |
+| **npm** | bundled with Node | `npm --version` |
+| **git** | any recent | `git --version` |
+| **An AI path** | one of the two below | — |
+| → Anthropic API key | — | **recommended** — reliable, no local agent |
+| → Claude Code CLI | latest, logged in | for the keyless local path; `claude --version` |
+
+### 2. Clone and install
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-...
+git clone <your-repo-url> qa-runner
+cd qa-runner
+npm install
+```
+
+### 3. Install the Playwright browser
+
+Playwright needs its Chromium binary downloaded once:
+
+```bash
+npx playwright install chromium
+```
+
+### 4. Choose how Claude runs
+
+**Option A — Anthropic API key (recommended):**
+
+```bash
+# macOS / Linux
+export ANTHROPIC_API_KEY="sk-ant-..."
+
+# Windows (PowerShell)
+$env:ANTHROPIC_API_KEY = "sk-ant-..."
+```
+
+…or put it in a file and pass it with `--env`:
+
+```bash
+# .env
+ANTHROPIC_API_KEY=sk-ant-...
+QA_USERNAME=...      # optional — referenced as ${QA_USERNAME} in test files
+QA_PASSWORD=...
+```
+
+```bash
+npm run qa -- tests/fixtures/example.qa.md --env .env
+```
+
+**Option B — local Claude Code CLI (no API key):**
+
+Install Claude Code and sign in so the `claude` command works in your shell. qa-runner detects the missing key and drives `claude` locally. ⚠️ See the [AI provider note](#ai-provider-current-state--future-direction) — this path runs an autonomous local agent and is best kept to trusted local use.
+
+### 5. Run your first test
+
+```bash
+# dev mode (TypeScript via tsx — no build needed)
+npm run qa -- tests/fixtures/example.qa.md --device "Desktop Chrome"
+```
+
+When it finishes, open the report (the path is printed at the end; default `qa-report.html`):
+
+```bash
+open qa-report.html        # macOS
+start qa-report.html       # Windows
+xdg-open qa-report.html    # Linux
+```
+
+### 6. (Optional) Build and install the global `qa-runner` command
+
+```bash
+npm run build      # compiles TypeScript to dist/
+npm link           # makes `qa-runner` available on your PATH
+qa-runner tests/fixtures/example.qa.md
 ```
 
 ---
 
-## Quick Start
+## Writing tests — the `.qa.md` format
 
-```bash
-# 1. Generate a test file from an existing URL
-qa-runner generate https://example.com --output smoke.qa.md
-
-# 2. Run it
-qa-runner smoke.qa.md
-
-# 3. Open the report
-open qa-report.html
-```
-
-Or write a test file manually:
+A `.qa.md` file is an optional YAML frontmatter block followed by one or more `## Test:` sections.
 
 ```markdown
 ---
-suite: Login Flow
-base_url: https://example.com
----
-
-## Test: Successful Login
-priority: high
-tags: [smoke]
-
-- Navigate to /login
-- Fill email: user@example.com
-- Fill password: secret
-- Click: Sign In
-- Assert: Dashboard visible
-- Screenshot: post-login
-```
-
-```bash
-qa-runner login.qa.md --devices mobile --output report.html
-```
-
----
-
-## Writing Tests
-
-### Frontmatter
-
-Each `.qa.md` file starts with a YAML frontmatter block that configures the suite.
-
-```markdown
----
-suite: Checkout Flow
-base_url: https://example.com
+suite: Checkout Flow                  # display name (defaults to filename)
+base_url: https://app.example.com     # base for relative Navigate steps
+network: slow-3g                      # fast | slow-3g | offline
 tags: [smoke, regression]
-devices: [desktop, mobile]
-network: slow-3g
+devices: [desktop, mobile]            # default device set for the suite
 auth:
-  username: user@example.com
-  password: secret
-  loginUrl: https://example.com/login
-  cookieFile: ./cookies.json
+  username: ${QA_USERNAME}            # ${VARS} expand from the environment
+  password: ${QA_PASSWORD}
+  loginUrl: /login
+  cookieFile: ./.cache/auth.json
 ---
-```
 
-| Field | Description |
-|---|---|
-| `suite` | Suite display name |
-| `base_url` | Base URL for all relative navigation steps |
-| `tags` | Suite-level tags for filtering |
-| `devices` | Device filter (overrides CLI `--devices` for this suite) |
-| `network` | Network profile: `fast`, `slow-3g`, or `offline` |
-| `auth.username` | Login username |
-| `auth.password` | Login password |
-| `auth.loginUrl` | URL to POST credentials to |
-| `auth.cookieFile` | Path to a saved cookie file |
-
-### Test Cases
-
-Each test case starts with `## Test: <name>` followed by optional metadata and a step list.
-
-```markdown
-## Test: Add Item to Cart
-priority: high
+## Test: Place Order
+priority: critical                    # low | medium | high | critical
 tags: [smoke]
-devices: [mobile]
-depends_on: Successful Login
+devices: [desktop]                    # override the suite default for this test
+depends_on: Login                     # skip this test if "Login" did not pass
 sla: 5000ms
 
-- Navigate to /products
-- Click: Blue Widget
+- Navigate to /shop
 - Click: Add to Cart
-- Assert: Cart count updated to 1
-- Screenshot: cart-badge
+- Assert: Cart shows 1 item
+- Screenshot: cart
 ```
+
+### Frontmatter fields
 
 | Field | Description |
-|---|---|
-| `priority` | `low`, `medium`, `high`, or `critical` |
-| `tags` | Test-level tags (combined with suite tags for filtering) |
-| `devices` | Override device list for this test only |
-| `depends_on` | Skip this test if the named test failed |
-| `sla` | Expected max duration in ms (e.g., `3000ms`) |
-| `network` | Override suite-level network profile |
-
-### Step Reference
-
-| Step | Example |
-|---|---|
-| Navigate | `Navigate to /dashboard` |
-| Click | `Click: Submit Button` |
-| Fill | `Fill email: user@example.com` |
-| Fill (env var) | `Fill password with ${APP_PASSWORD}` |
-| Select dropdown | `Select: Monthly from billing-cycle` |
-| Hover | `Hover: Tooltip Icon` |
-| Scroll | `Scroll: Footer` or `Scroll down` |
-| Wait (time) | `Wait: 2000` |
-| Wait (element) | `Wait: .results-list` |
-| Assert text | `Assert: Welcome, Alice visible` |
-| Assert WCAG | `Assert: page passes WCAG AA` |
-| Screenshot | `Screenshot: confirmation-screen` |
-
-Claude evaluates every `Assert` and `Screenshot` step using a real screenshot of the browser at that point — no brittle CSS selectors or XPath required.
-
----
-
-## CLI Reference
-
-### run (default)
-
-```bash
-qa-runner [input] [options]
-```
-
-Executes tests from a `.qa.md` file or a directory containing `.qa.md` files.
-
-| Option | Default | Description |
-|---|---|---|
-| `--engine` | `playwright` | Browser engine: `playwright` or `chrome` |
-| `--devices` | `desktop` | Device group: `desktop`, `mobile`, `tablet`, or `all` |
-| `--device` | — | Single device name, e.g. `"iPhone 14 Pro"` |
-| `--output` | `qa-report.html` | Report output path |
-| `--format` | `html` | Report format: `html`, `json`, or `markdown` |
-| `--watch` | — | Re-run tests on file change |
-| `--headless` | `true` | Run browser headlessly |
-| `--baseline` | — | Directory of baseline screenshots for regression diffs |
-| `--network` | — | Override network profile: `fast`, `slow-3g`, or `offline` |
-| `--notify` | — | Post results to `slack` or `teams` (requires `QA_WEBHOOK_URL`) |
-| `--route` | — | Filter tests by route pattern (e.g. `/checkout`) |
-| `--tag` | — | Filter tests by tag (e.g. `smoke`) |
-| `--ab-url` | — | Second URL to compare against for A/B testing |
-| `--env` | — | Path to a `.env` file to load before running |
-
-Exit code `0` = all passed, `1` = one or more failed.
-
-**Examples:**
-
-```bash
-# Run all tests in the .qa/ folder on mobile devices
-qa-runner .qa --devices mobile
-
-# Run only smoke-tagged tests headlessly with a JSON report
-qa-runner .qa --tag smoke --format json --output results.json
-
-# Compare against a saved baseline for regression detection
-qa-runner .qa --baseline ./baseline-screenshots
-
-# Watch for changes and notify Slack on completion
-QA_WEBHOOK_URL=https://hooks.slack.com/... qa-runner .qa --watch --notify slack
-```
-
-### generate
-
-```bash
-qa-runner generate <url> [--output <path>]
-```
-
-Takes a screenshot of `<url>` and sends it to Claude, which generates a ready-to-use `.qa.md` file covering smoke tests, functional checks, and visual assertions.
-
-```bash
-qa-runner generate https://example.com/pricing --output pricing.qa.md
-```
-
-### record
-
-```bash
-qa-runner record <url> [--output <path>]
-```
-
-Opens a browser and records your click and form-input interactions, then exports them as a `.qa.md` test file.
-
-```bash
-qa-runner record https://example.com/checkout --output checkout.qa.md
-```
-
----
-
-## Device Profiles
-
-### Groups (use with `--devices`)
-
-| Group | Devices Included |
-|---|---|
-| `desktop` | Desktop (1280×800) |
-| `mobile` | iPhone 14 Pro, Pixel 7 |
-| `tablet` | iPad Air |
-| `all` | All of the above |
-
-### Individual Devices (use with `--device`)
-
-| Name | Viewport |
-|---|---|
-| `desktop` | 1280×800 |
-| `desktop-hd` | 1920×1080 |
-| `iphone-14-pro` | 393×852 |
-| `iphone-se` | 375×667 |
-| `pixel-7` | 412×915 |
-| `galaxy-s23` | 360×780 |
-| `ipad-air` | 820×1180 |
-| `surface-pro` | 912×1368 |
-
----
-
-## Reports
-
-### HTML Report
-
-The default output is a self-contained HTML file with:
-
-- **Summary cards** — total passed, failed, skipped, anomalies, and duration
-- **Device matrix** — grid showing pass/fail per test per device
-- **Step-by-step results** — each step's status, Claude's explanation, and a screenshot thumbnail
-- **Anomaly gallery** — visual/functional issues Claude flagged, with severity and suggested fixes
-- **Accessibility panel** — axe-core violations (impact level, affected nodes, help link)
-- **Regression diffs** — side-by-side baseline, current, and pixel-diff overlay images
-- **Lightbox viewer** — click any screenshot to enlarge it
-
-### JSON Report
-
-```bash
-qa-runner .qa --format json --output results.json
-```
-
-Flat structured output suitable for CI pipelines, dashboards, or downstream tooling. Includes all test results, anomalies, regression diffs, and run metadata.
-
----
-
-## Features In Depth
-
-### AI Anomaly Detection
-
-After every step, Claude reviews the screenshot for visual or functional issues — independently of whether the test assertion passed. Anomalies are reported with:
-
-- **Severity**: `low`, `medium`, or `high`
-- **Description**: plain-English explanation of what looks wrong
-- **Suggested fix**: Claude's recommendation for resolving the issue
-
-A test can pass all its assertions and still surface anomalies (e.g., a misaligned layout, a disabled button that should be active).
-
-### Self-Healing Tests
-
-When a step fails, Claude analyzes the current screenshot and the failed step text, then suggests a corrected version:
-
-```
-Failed:  Click: Sign Up Button
-Healed:  Click: Register Now
-```
-
-The healed step can be written back to the source `.qa.md` file automatically.
-
-### Accessibility Testing
-
-Add an assertion like:
-
-```markdown
-- Assert: page passes WCAG AA
-```
-
-qa-runner injects axe-core into the page and runs a WCAG 2.1 AA audit. Violations appear in the HTML report with impact level, affected HTML nodes, and a link to the axe documentation.
-
-### Regression Testing
-
-```bash
-qa-runner .qa --baseline ./screenshots/baseline
-```
-
-Screenshots taken during the run are compared pixel-by-pixel against the baseline using pixelmatch. The HTML report shows:
-
-- Baseline image
-- Current image
-- Diff overlay (changed pixels highlighted)
-- Diff percentage and pixel count
-
-### Watch Mode
-
-```bash
-qa-runner .qa --watch
-```
-
-Watches the input directory for changes to `.qa.md` files. Tests re-run automatically with a 300ms debounce. Press `Ctrl+C` to stop.
-
-### Network Emulation
-
-Simulate real-world network conditions:
-
-| Profile | Bandwidth | Latency |
-|---|---|---|
-| `fast` | Unlimited | None |
-| `slow-3g` | 500 kbps | 400ms |
-| `offline` | 0 | — |
-
-Set per-suite in frontmatter or globally with `--network`.
-
-### Authentication Caching
-
-Auth state (cookies, localStorage) is saved to disk after the first login and reused on subsequent runs (8-hour TTL). This avoids re-authenticating for every test run.
-
-Configure via frontmatter:
+|-------|-------------|
+| `suite` | Suite display name (defaults to the filename) |
+| `base_url` | Base URL for relative `Navigate` steps |
+| `tags` | Suite-level tags for filtering |
+| `devices` | Default device set for the suite |
+| `network` | `fast` \| `slow-3g` \| `offline` |
+| `auth.username` / `password` | Login credentials (`${VARS}` expand from env) |
+| `auth.loginUrl` | URL to submit credentials to |
+| `auth.cookieFile` | Path to the saved session cookie file |
+
+### Per-test metadata
+
+| Field | Description |
+|-------|-------------|
+| `priority` | `low` \| `medium` \| `high` \| `critical` |
+| `tags` | Test-level tags (combined with suite tags) |
+| `devices` | Override the suite device list for this test |
+| `depends_on` | Skip this test if the named test did not pass |
+| `sla` | Expected max duration, e.g. `5000ms` |
+| `network` | Override the suite network profile |
+
+### Supported steps
+
+| Step | Syntax examples | Notes |
+|------|-----------------|-------|
+| Navigate | `Navigate to /path`, `Navigate to https://full.url` | relative paths use `base_url` |
+| Click | `Click: Sign In`, `Click Submit button` | colon or space form |
+| Fill | `Fill email: user@x.com`, `Fill password with hunter2`, `Fill search with: locator` | colon, `with`, or `with:` separators |
+| Assert | `Assert: Dashboard is visible` (`Check:` / `Verify:` aliases) | evaluated by Claude; `Assert: page passes WCAG AA` runs axe-core instead |
+| Screenshot | `Screenshot: name` | capture-only (use `--visual` for anomaly detection) |
+| Hover | `Hover: dropdown menu` | |
+| Scroll | `Scroll: footer`, `Scroll to bottom`, `Scroll down`, `Scroll: 500` | element, keyword, or pixels |
+| Wait | `Wait: 2000` | milliseconds |
+| Select | `Select: USD from currency dropdown` | requires `from` |
+| Press | `Press: Enter` | keyboard key |
+
+`${VAR}` references in step values, `base_url`, and `auth` fields are expanded from the environment at parse time (unset variables are left intact and a warning is printed).
+
+### `.qa/` folder mode
+
+Point qa-runner at a **folder** instead of a single file: every `.qa.md` inside becomes a suite (folder name = route), a top-level `config.yml` is merged into all suites, and a `_shared/` folder is skipped.
 
 ```yaml
-auth:
-  username: user@example.com
-  password: secret
-  loginUrl: https://example.com/login
-  cookieFile: ./auth-cache.json
-```
-
-### Notifications
-
-Post a summary to Slack or Microsoft Teams after each run:
-
-```bash
-QA_WEBHOOK_URL=https://hooks.slack.com/services/... qa-runner .qa --notify slack
-QA_WEBHOOK_URL=https://outlook.office.com/webhook/... qa-runner .qa --notify teams
-```
-
-The notification includes pass/fail counts, engine, and total duration.
-
----
-
-## Configuration
-
-For projects using a `.qa/` folder, place a `config.yml` file inside it to set defaults for all suites:
-
-```yaml
-# .qa/config.yml
-base_url: https://example.com
+# .qa/config.yml — defaults for all suites
+base_url: https://app.example.com
 tags: [smoke]
 network: fast
 auth:
   username: ${QA_USERNAME}
   password: ${QA_PASSWORD}
-  loginUrl: https://example.com/login
+  loginUrl: /login
 ```
 
-Suite-level frontmatter overrides the global config. Test-level metadata overrides the suite.
+Precedence: **test metadata** overrides **suite frontmatter** overrides **global `config.yml`**.
 
 ---
 
-## Project Structure
+## CLI reference
 
+```bash
+qa-runner [run] [input]      # input = a .qa.md file or a .qa/ folder (default: .qa)
+qa-runner generate <url>     # generate a .qa.md from a URL using Claude
+qa-runner record <url>       # record browser actions into a .qa.md
 ```
-qa-runner/
-├── src/
-│   ├── types.ts                    # All shared interfaces and types
-│   ├── cli.ts                      # CLI entry point (run / generate / record)
-│   ├── runner.ts                   # Top-level orchestrator
-│   ├── devices.ts                  # Device profiles and group resolvers
-│   ├── engine/
-│   │   ├── interface.ts            # IBrowserEngine contract
-│   │   ├── playwright-engine.ts    # Playwright implementation (Chromium)
-│   │   └── chrome-engine.ts        # Claude Code Chrome stub (future)
-│   ├── parser/
-│   │   ├── md-parser.ts            # Parse .qa.md files
-│   │   └── folder-resolver.ts      # Resolve input paths and load config.yml
-│   ├── orchestrator/
-│   │   ├── claude-runner.ts        # Execute tests and call Claude API
-│   │   └── self-healer.ts          # Suggest fixes for failed steps
-│   ├── features/
-│   │   ├── generator.ts            # Generate .qa.md from URL
-│   │   ├── recorder.ts             # Record browser session to .qa.md
-│   │   ├── regression-differ.ts    # Pixel-match baseline comparison
-│   │   ├── auth-cache.ts           # Save and restore browser auth state
-│   │   ├── notifier.ts             # Slack / Teams webhook notifications
-│   │   └── watch-mode.ts           # File watcher (chokidar)
-│   └── reporter/
-│       ├── html-reporter.ts        # Handlebars HTML report generator
-│       └── json-reporter.ts        # JSON report serializer
-├── templates/
-│   └── report.html.hbs             # HTML report Handlebars template
-├── tests/fixtures/
-│   └── example.qa.md               # Example test file
-└── package.json
+
+Exit code `0` = all passed, `1` = one or more failed.
+
+### `run` options
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--engine <engine>` | `playwright` | `playwright` \| `chrome` (chrome is a stub) |
+| `--devices <profile>` | `desktop` | `desktop` \| `mobile` \| `tablet` \| `all` |
+| `--device <name>` | — | a single named device, e.g. `"iPhone 14 Pro"` |
+| `--output <path>` | `qa-report.html` | report output path |
+| `--format <format>` | `html` | `html` \| `json` \| `markdown` |
+| `--watch` | off | re-run on file change |
+| `--no-headless` | off | open a visible (headed) browser |
+| `--disable-cors` | off | launch with CORS disabled (local dev) |
+| `--baseline <dir>` | — | baseline screenshots dir for regression diffs |
+| `--network <profile>` | — | `fast` \| `slow-3g` \| `offline` |
+| `--notify <target>` | — | `slack` \| `teams` (uses `QA_WEBHOOK_URL`) |
+| `--route <pattern>` | — | filter by route (folder mode) |
+| `--tag <tag>` | — | filter tests by tag |
+| `--ab-url <url>` | — | second URL for A/B comparison |
+| `--env <path>` | — | load environment variables from a file |
+| `--visual` | off | use screenshots + Claude vision for asserts (slower) |
+| `--no-heal` | off | disable self-healing |
+| `--heal-confirm` | off | require approval before applying a heal |
+
+### Examples
+
+```bash
+# Single file on desktop
+npm run qa -- tests/fixtures/example.qa.md
+
+# Full device matrix, JSON report
+npm run qa -- .qa --devices all --format json --output report.json
+
+# Watch mode with a visible browser while authoring
+npm run qa -- tests/fixtures/example.qa.md --watch --no-headless
+
+# Throttle network and post results to Slack
+QA_WEBHOOK_URL=https://hooks.slack.com/... npm run qa -- .qa --network slow-3g --notify slack
+
+# Generate a test from a live URL
+npx tsx src/cli.ts generate https://playwright.dev --output playwright.qa.md
+
+# Record a session into a test file
+npx tsx src/cli.ts record https://example.com/checkout --output checkout.qa.md
+```
+
+> `npm run qa --` forwards everything after `--` to the CLI. After `npm run build` you can use the `qa-runner` binary directly.
+
+---
+
+## Device profiles
+
+**Groups** (`--devices`):
+
+| Group | Devices included |
+|-------|------------------|
+| `desktop` | Desktop (1280×800) |
+| `mobile` | iPhone 14 Pro, Pixel 7 |
+| `tablet` | iPad Air |
+| `all` | all of the above |
+
+**Individual devices** (`--device`): `desktop`, `desktop-hd`, `iphone-14-pro`, `iphone-se`, `pixel-7`, `galaxy-s23`, `ipad-air`, `surface-pro`. See `devices/` for the full set and viewports.
+
+---
+
+## Reports
+
+**HTML** (default) — a self-contained file with summary cards, a device matrix (pass/fail per test per device), step-by-step results with Claude's explanation and screenshot thumbnails, an anomaly gallery (severity + suggested fix), an accessibility panel (axe-core violations), regression diffs, and a screenshot lightbox.
+
+**JSON** (`--format json`) — flat structured output for CI pipelines and dashboards: all test results, anomalies, regression diffs, and run metadata.
+
+**Markdown** (`--format markdown`) — a concise text summary.
+
+---
+
+## Optional: web dashboard
+
+A Next.js dashboard lives in `web/` (live run log, recorder UI, file picker).
+
+```bash
+npm run web:install   # one-time
+npm run web           # starts the dashboard dev server
 ```
 
 ---
 
-## Environment Variables
+## Project structure
+
+```
+src/
+  cli.ts                 — command-line entry (commander)
+  runner.ts              — suite + device orchestration, report assembly
+  types.ts               — all shared interfaces and types
+  anthropic-client.ts    — AI client: Anthropic SDK or local CLI fallback
+  claude-code-client.ts  — local `claude` CLI subprocess driver
+  parser/                — .qa.md file + .qa/ folder parsing
+  engine/                — IBrowserEngine contract + Playwright/Chrome impls
+  orchestrator/          — per-step interpretation, AI eval, self-healing
+  features/              — generator, recorder, regression-differ, auth-cache,
+                           notifier, watch-mode
+  reporter/              — HTML / JSON / Markdown report generation
+devices/                 — device profile definitions
+templates/               — Handlebars HTML report template
+tests/                   — vitest unit tests + .qa.md fixtures
+web/                     — optional Next.js dashboard
+```
+
+---
+
+## Development
+
+```bash
+npm run typecheck      # tsc --noEmit
+npm run lint           # eslint (Airbnb TypeScript)
+npm run format         # prettier --write
+npm run check          # typecheck + lint + format:check
+npm test               # vitest run
+npm run test:watch     # vitest watch
+```
+
+Conventions are documented in `.claude/CLAUDE.md` — notably: no `as` casts, no `any`, explicit return types on exports, `.js` extensions on relative imports (ESM), and direct imports (no barrel `index.ts`). Run `npm run check` before considering a change complete.
+
+---
+
+## Environment variables
 
 | Variable | Description |
-|---|---|
-| `ANTHROPIC_API_KEY` | Required. Your Anthropic API key. |
+|----------|-------------|
+| `ANTHROPIC_API_KEY` | Use the hosted Anthropic API instead of the local `claude` CLI. **Recommended.** |
 | `QA_WEBHOOK_URL` | Slack or Teams incoming webhook URL for `--notify`. |
-| Any custom var | Accessible in step values as `${VAR_NAME}`. |
+| Any custom var | Available in `.qa.md` step values, `base_url`, and `auth` fields as `${VAR_NAME}`. |
+
+---
+
+## Roadmap / next steps
+
+**Near-term (engineering)**
+
+- **Deterministic-first asserts** — classify the ~70% of assertions that are mechanical (URL contains X, element visible, count = N) at parse time and resolve them **without a Claude call**. Targets a large cut in AI spend and latency.
+- **Browser pooling** — keep Chromium instances alive across suites to remove the 1–2 s cold-start per device.
+- **Parallel suite execution** — a worker pool to run multiple suites concurrently and cut wall-clock time on large CI jobs.
+- **AI provider abstraction** — replace the dual SDK/CLI paths with a single configurable, pluggable `AIProvider` (see [AI provider note](#ai-provider-current-state--future-direction)).
+
+**Medium-term (product)**
+
+- **Web dashboard v1** — test history, trend charts, team workspace.
+- **GitHub Actions integration** — a first-class action with automatic PR-comment reports.
+- **VS Code extension** — syntax highlighting and inline run for `.qa.md` files.
+- **Cloud runner beta** — hosted infrastructure so teams can run without a local Playwright setup.
+
+---
+
+## Known limitations
+
+- **AI latency** adds roughly 300–800 ms per assertion (mitigated by pipelining, batching, and caching; the deterministic-first path above removes it for mechanical asserts).
+- **AI dependency** — every assertion currently flows through Claude. No API key (and no local `claude` CLI) means no evaluations.
+- **Non-determinism on vague assertions** — "looks correct" can vary run to run. Prefer precise, checkable wording.
+- **Local CLI path security** — the keyless fallback runs an autonomous local agent with permissions skipped; use an API key outside trusted local development.
+- **API cost scales with volume** — large parallel suites against big pages accumulate spend; deterministic-first + caching are the mitigations.
+
+---
+
+## License
+
+Apache-2.0

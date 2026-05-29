@@ -453,6 +453,10 @@ export class PlaywrightEngine implements IBrowserEngine {
 
   private snapshotInFlight: Promise<PageSnapshot> | null = null;
 
+  // Set by the page 'crash' event. A crashed renderer poisons every later action,
+  // so we recreate the page before the next navigation rather than cascade-failing.
+  private pageCrashed = false;
+
   async launch(
     device: DeviceProfile,
     network?: NetworkProfile,
@@ -496,7 +500,16 @@ export class PlaywrightEngine implements IBrowserEngine {
       await tempPage.close();
     }
 
-    this.page = await this.context.newPage();
+    this.page = this.newTrackedPage(await this.context.newPage());
+  }
+
+  // Wires a 'crash' listener so a renderer crash flips a flag instead of silently
+  // leaving a dead page behind.
+  private newTrackedPage(page: Page): Page {
+    page.on('crash', () => {
+      this.pageCrashed = true;
+    });
+    return page;
   }
 
   private getPage(): Page {
@@ -504,10 +517,38 @@ export class PlaywrightEngine implements IBrowserEngine {
     return this.page;
   }
 
+  // Replaces a crashed page with a fresh one from the same context so subsequent
+  // tests can proceed. Returns true if a recovery happened.
+  private async recoverIfCrashed(): Promise<boolean> {
+    if (!this.pageCrashed || !this.context) return false;
+    process.stdout.write('  [recover] renderer crashed — recreating page\n');
+    try {
+      await this.page?.close();
+    } catch {
+      // already dead — ignore
+    }
+    this.page = this.newTrackedPage(await this.context.newPage());
+    this.pageCrashed = false;
+    this.axeCoreLoaded = false;
+    this.invalidateSnapshot();
+    return true;
+  }
+
   async navigate(url: string): Promise<void> {
-    const page = this.getPage();
+    await this.recoverIfCrashed();
+    let page = this.getPage();
     process.stdout.write(`  [navigate] → ${url}\n`);
-    await page.goto(url, { waitUntil: 'load', timeout: 30000 });
+    try {
+      await page.goto(url, { waitUntil: 'load', timeout: 30000 });
+    } catch (err) {
+      // A renderer crash during goto is recoverable — recreate the page and retry once.
+      const crashed = err instanceof Error && /crash/i.test(err.message);
+      if (!crashed) throw err;
+      this.pageCrashed = true;
+      await this.recoverIfCrashed();
+      page = this.getPage();
+      await page.goto(url, { waitUntil: 'load', timeout: 30000 });
+    }
     // Wait for SPA frameworks (React/Vue/etc.) to render meaningful content beyond the shell div
     await page.waitForFunction(
       () => {
@@ -696,137 +737,147 @@ export class PlaywrightEngine implements IBrowserEngine {
     const [ariaTree, title, rawWalk] = await Promise.all([
       page.locator('body').ariaSnapshot(),
       page.title(),
-      page.evaluate(
-        ({ cap, textMax, attrMax }): RawWalkResult => {
-          const out: RawSnapshotElement[] = [];
-          let truncated = false;
+      page
+        .evaluate(
+          ({ cap, textMax, attrMax }): RawWalkResult => {
+            const out: RawSnapshotElement[] = [];
+            let truncated = false;
 
-          const trunc = (s: string | null | undefined, n: number): string | undefined => {
-            if (!s) return undefined;
-            const t = s.replace(/\s+/g, ' ').trim();
-            if (!t) return undefined;
-            return t.length > n ? `${t.slice(0, n)}…` : t;
-          };
+            const trunc = (s: string | null | undefined, n: number): string | undefined => {
+              if (!s) return undefined;
+              const t = s.replace(/\s+/g, ' ').trim();
+              if (!t) return undefined;
+              return t.length > n ? `${t.slice(0, n)}…` : t;
+            };
 
-          const TEST_ATTRS = ['data-testid', 'data-test', 'data-cy', 'data-qa', 'data-e2e'];
-          const INTERACTIVE = new Set([
-            'a',
-            'button',
-            'input',
-            'select',
-            'textarea',
-            'option',
-            'label',
-            'summary',
-          ]);
-          const ROLE_RE =
-            /^(button|link|tab|menuitem|checkbox|radio|switch|option|textbox|combobox|searchbox|navigation|region|main|banner|contentinfo|heading)$/;
+            const TEST_ATTRS = ['data-testid', 'data-test', 'data-cy', 'data-qa', 'data-e2e'];
+            const INTERACTIVE = new Set([
+              'a',
+              'button',
+              'input',
+              'select',
+              'textarea',
+              'option',
+              'label',
+              'summary',
+            ]);
+            const ROLE_RE =
+              /^(button|link|tab|menuitem|checkbox|radio|switch|option|textbox|combobox|searchbox|navigation|region|main|banner|contentinfo|heading)$/;
 
-          const isVisible = (el: Element): boolean => {
-            const r = el.getBoundingClientRect();
-            if (r.width === 0 || r.height === 0) return false;
-            const st = window.getComputedStyle(el);
-            if (st.visibility === 'hidden' || st.display === 'none' || st.opacity === '0') {
-              return false;
-            }
-            return r.bottom > 0 && r.top < window.innerHeight + 200;
-          };
-
-          const isCandidate = (el: Element): boolean => {
-            const tag = el.tagName.toLowerCase();
-            if (INTERACTIVE.has(tag)) return true;
-            const role = el.getAttribute('role');
-            if (role && ROLE_RE.test(role)) return true;
-            if (el.hasAttribute('contenteditable')) return true;
-            return TEST_ATTRS.some((a) => el.hasAttribute(a));
-          };
-
-          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
-          let ref = 0;
-          let node: Node | null = walker.currentNode;
-          while (node) {
-            if (node instanceof Element && isCandidate(node)) {
-              if (out.length >= cap) {
-                truncated = true;
-                break;
+            const isVisible = (el: Element): boolean => {
+              const r = el.getBoundingClientRect();
+              if (r.width === 0 || r.height === 0) return false;
+              const st = window.getComputedStyle(el);
+              if (st.visibility === 'hidden' || st.display === 'none' || st.opacity === '0') {
+                return false;
               }
-              const el = node;
-              const tag = el.tagName.toLowerCase();
-              const testId = TEST_ATTRS.map((a) => el.getAttribute(a)).find((v) => v) ?? undefined;
-              const visible = isVisible(el);
-              const rect = visible ? el.getBoundingClientRect() : undefined;
+              return r.bottom > 0 && r.top < window.innerHeight + 200;
+            };
 
-              let value: string | undefined;
-              if (el instanceof HTMLInputElement) {
-                if (el.type === 'password') {
-                  value = el.value ? '••••' : undefined;
-                } else {
+            const isCandidate = (el: Element): boolean => {
+              const tag = el.tagName.toLowerCase();
+              if (INTERACTIVE.has(tag)) return true;
+              const role = el.getAttribute('role');
+              if (role && ROLE_RE.test(role)) return true;
+              if (el.hasAttribute('contenteditable')) return true;
+              return TEST_ATTRS.some((a) => el.hasAttribute(a));
+            };
+
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+            let ref = 0;
+            let node: Node | null = walker.currentNode;
+            while (node) {
+              if (node instanceof Element && isCandidate(node)) {
+                if (out.length >= cap) {
+                  truncated = true;
+                  break;
+                }
+                const el = node;
+                const tag = el.tagName.toLowerCase();
+                const testId =
+                  TEST_ATTRS.map((a) => el.getAttribute(a)).find((v) => v) ?? undefined;
+                const visible = isVisible(el);
+                const rect = visible ? el.getBoundingClientRect() : undefined;
+
+                let value: string | undefined;
+                if (el instanceof HTMLInputElement) {
+                  if (el.type === 'password') {
+                    value = el.value ? '••••' : undefined;
+                  } else {
+                    value = el.value;
+                  }
+                } else if (el instanceof HTMLTextAreaElement) {
+                  value = el.value;
+                } else if (el instanceof HTMLSelectElement) {
                   value = el.value;
                 }
-              } else if (el instanceof HTMLTextAreaElement) {
-                value = el.value;
-              } else if (el instanceof HTMLSelectElement) {
-                value = el.value;
-              }
 
-              let checked: boolean | undefined;
-              if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
-                checked = el.checked;
-              }
+                let checked: boolean | undefined;
+                if (
+                  el instanceof HTMLInputElement &&
+                  (el.type === 'checkbox' || el.type === 'radio')
+                ) {
+                  checked = el.checked;
+                }
 
-              let disabled: boolean | undefined;
-              if (
-                el instanceof HTMLButtonElement ||
-                el instanceof HTMLInputElement ||
-                el instanceof HTMLSelectElement ||
-                el instanceof HTMLTextAreaElement
-              ) {
-                disabled = el.disabled;
-              }
+                let disabled: boolean | undefined;
+                if (
+                  el instanceof HTMLButtonElement ||
+                  el instanceof HTMLInputElement ||
+                  el instanceof HTMLSelectElement ||
+                  el instanceof HTMLTextAreaElement
+                ) {
+                  disabled = el.disabled;
+                }
 
-              ref += 1;
-              const entry: RawSnapshotElement = { ref, tag, visible };
-              const role = el.getAttribute('role');
-              if (role) entry.role = role;
-              const type = el.getAttribute('type');
-              if (type) entry.type = type;
-              const text = trunc(el instanceof HTMLElement ? el.innerText : el.textContent, textMax);
-              if (text) entry.text = text;
-              if (el.id) entry.id = el.id;
-              if (testId) entry.testId = testId;
-              const name = el.getAttribute('name');
-              if (name) entry.name = name;
-              const cls = trunc(el.getAttribute('class'), attrMax);
-              if (cls) entry.cls = cls;
-              const placeholder = el.getAttribute('placeholder');
-              if (placeholder) entry.placeholder = placeholder;
-              const ariaLabel = el.getAttribute('aria-label');
-              if (ariaLabel) entry.ariaLabel = ariaLabel;
-              if (tag === 'a') {
-                const href = trunc(el.getAttribute('href'), attrMax);
-                if (href) entry.href = href;
+                ref += 1;
+                const entry: RawSnapshotElement = { ref, tag, visible };
+                const role = el.getAttribute('role');
+                if (role) entry.role = role;
+                const type = el.getAttribute('type');
+                if (type) entry.type = type;
+                // textContent (not innerText) — innerText forces a synchronous reflow
+                // per node, which is prohibitively expensive on large pages.
+                const text = trunc(el.textContent, textMax);
+                if (text) entry.text = text;
+                if (el.id) entry.id = el.id;
+                if (testId) entry.testId = testId;
+                const name = el.getAttribute('name');
+                if (name) entry.name = name;
+                const cls = trunc(el.getAttribute('class'), attrMax);
+                if (cls) entry.cls = cls;
+                const placeholder = el.getAttribute('placeholder');
+                if (placeholder) entry.placeholder = placeholder;
+                const ariaLabel = el.getAttribute('aria-label');
+                if (ariaLabel) entry.ariaLabel = ariaLabel;
+                if (tag === 'a') {
+                  const href = trunc(el.getAttribute('href'), attrMax);
+                  if (href) entry.href = href;
+                }
+                const vtrunc = trunc(value, attrMax);
+                if (vtrunc !== undefined) entry.value = vtrunc;
+                if (checked !== undefined) entry.checked = checked;
+                if (disabled !== undefined) entry.disabled = disabled;
+                if (rect) {
+                  entry.rect = {
+                    x: Math.round(rect.x),
+                    y: Math.round(rect.y),
+                    w: Math.round(rect.width),
+                    h: Math.round(rect.height),
+                  };
+                }
+                out.push(entry);
               }
-              const vtrunc = trunc(value, attrMax);
-              if (vtrunc !== undefined) entry.value = vtrunc;
-              if (checked !== undefined) entry.checked = checked;
-              if (disabled !== undefined) entry.disabled = disabled;
-              if (rect) {
-                entry.rect = {
-                  x: Math.round(rect.x),
-                  y: Math.round(rect.y),
-                  w: Math.round(rect.width),
-                  h: Math.round(rect.height),
-                };
-              }
-              out.push(entry);
+              node = walker.nextNode();
             }
-            node = walker.nextNode();
-          }
 
-          return { elements: out, truncated };
-        },
-        { cap: SNAPSHOT_NODE_CAP, textMax: SNAPSHOT_TEXT_MAX, attrMax: SNAPSHOT_ATTR_MAX },
-      ),
+            return { elements: out, truncated };
+          },
+          { cap: SNAPSHOT_NODE_CAP, textMax: SNAPSHOT_TEXT_MAX, attrMax: SNAPSHOT_ATTR_MAX },
+        )
+        // The curated element layer is an enhancement, never a hard dependency.
+        // If the walk fails (e.g. the page is mid-navigation), fall back to aria-only.
+        .catch((): RawWalkResult | null => null),
     ]);
 
     const elements: SnapshotElement[] = isRawWalkResult(rawWalk)

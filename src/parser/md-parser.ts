@@ -91,17 +91,20 @@ function parseStepInner(raw: string): TestStep {
     return step;
   }
 
+  // Try the "with" form first so "fill X with: Y" treats "with[:]" as the
+  // separator. Otherwise the colon form below greedily grabs "X with" as the
+  // target (the trailing colon after "with" wins) and the element lookup fails.
+  const fillWith = clean.match(/^(?:fill|type|enter)\s+(.+?)\s+with:?\s+(.+)$/i);
+  if (fillWith) {
+    step.target = fillWith[1].trim();
+    step.value = fillWith[2].trim();
+    return step;
+  }
+
   const fillColon = clean.match(/^(?:fill|type|enter)\s+(.+?):\s*(.+)$/i);
   if (fillColon) {
     step.target = fillColon[1].trim();
     step.value = fillColon[2].trim();
-    return step;
-  }
-
-  const fillWith = clean.match(/^(?:fill|type|enter)\s+(.+?)\s+with\s+(.+)$/i);
-  if (fillWith) {
-    step.target = fillWith[1].trim();
-    step.value = fillWith[2].trim();
     return step;
   }
 

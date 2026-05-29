@@ -47,6 +47,13 @@ describe('parseStep', () => {
     expect(step.value).toBe('secret123');
   });
 
+  it('parses fill with "with:" syntax (colon belongs to the separator, not the target)', () => {
+    const step = parseStep('- Fill search input with: locator');
+    expect(step.type).toBe('fill');
+    expect(step.target).toBe('search input');
+    expect(step.value).toBe('locator');
+  });
+
   it('parses type as fill alias', () => {
     const step = parseStep('- Type username: admin');
     expect(step.type).toBe('fill');

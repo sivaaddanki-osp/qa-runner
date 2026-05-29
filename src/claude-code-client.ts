@@ -30,7 +30,8 @@ function callClaudeSync(prompt: string, imageBase64?: string): string {
   const id = randomBytes(8).toString('hex');
   const tmpFiles: string[] = [];
 
-  // Build prompt file content — prepend @image.png so Claude loads it first
+  // Build the prompt. Prepend @image.png (a real file mention) so Claude loads the
+  // screenshot, but keep the instructions themselves in the prompt body.
   let promptContent = prompt;
   if (imageBase64) {
     const imgPath = join(tmpdir(), `qa-runner-${id}.png`);
@@ -39,22 +40,20 @@ function callClaudeSync(prompt: string, imageBase64?: string): string {
     promptContent = `@${imgPath}\n\n${prompt}`;
   }
 
-  const promptPath = join(tmpdir(), `qa-runner-${id}.txt`);
-  writeFileSync(promptPath, promptContent, 'utf-8');
-  tmpFiles.push(promptPath);
-
   try {
     const claudeCmd = resolveClaudeCmd();
-    const result = spawnSync(
-      claudeCmd,
-      ['--dangerously-skip-permissions', '-p', `@${promptPath}`],
-      {
-        encoding: 'utf-8',
-        maxBuffer: 10 * 1024 * 1024,
-        shell: true,
-        env: process.env,
-      },
-    );
+    // Pipe the prompt via stdin rather than passing `@promptFile` as the prompt arg.
+    // A `@file` argument is treated by Claude Code as an attached document to discuss,
+    // so larger prompts get answered conversationally ("I see you've shared a file…")
+    // instead of executed — which breaks our JSON-only contract. Stdin is delivered as
+    // the actual prompt, and avoids OS command-line length limits for large snapshots.
+    const result = spawnSync(claudeCmd, ['--dangerously-skip-permissions', '-p'], {
+      input: promptContent,
+      encoding: 'utf-8',
+      maxBuffer: 10 * 1024 * 1024,
+      shell: true,
+      env: process.env,
+    });
 
     if (result.error) {
       throw new Error(
