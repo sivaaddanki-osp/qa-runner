@@ -85,6 +85,46 @@ export interface UISnapshot {
   ariaTree: string;
 }
 
+export interface ElementRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+// One curated interactive/landmark node distilled from the live DOM.
+// Optional fields are omitted when absent to keep the prompt serialization compact.
+export interface SnapshotElement {
+  ref: number; // stable index within this snapshot, for prompt referencing
+  tag: string; // lowercased tagName, e.g. "button", "input", "a"
+  role?: string; // explicit role attribute when present
+  type?: string; // input[type] / button[type]
+  text?: string; // trimmed visible text/label, truncated
+  id?: string;
+  testId?: string; // first of data-testid / data-test / data-cy / data-qa / data-e2e
+  name?: string; // name attr (form fields)
+  cls?: string; // class attribute, truncated
+  placeholder?: string;
+  ariaLabel?: string;
+  href?: string; // truncated
+  value?: string; // current form-field value (truncated; masked for password)
+  checked?: boolean; // checkbox / radio state
+  disabled?: boolean;
+  visible: boolean; // non-zero box, not hidden, within (extended) viewport
+  rect?: ElementRect; // rounded ints; omitted when not visible
+}
+
+// Enriched page snapshot: the ARIA tree plus a compact curated DOM element layer.
+// The element layer carries selectors (id/class/data-*), form values, and
+// visibility/disabled/checked state that the ARIA tree alone does not expose.
+export interface PageSnapshot {
+  url: string;
+  title: string;
+  ariaTree: string;
+  elements: SnapshotElement[];
+  truncated: boolean; // true if the node cap was hit and the element list is partial
+}
+
 export interface StepResult {
   step: TestStep;
   status: TestStatus;

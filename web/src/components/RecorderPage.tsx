@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import type { SSEEvent } from '@/types/qa-runner';
 
-type RecorderStatus = 'idle' | 'recording' | 'done';
+type RecorderStatus = 'idle' | 'starting' | 'recording' | 'done';
 
 interface RecStep {
   id: string;
@@ -127,7 +127,7 @@ export default function RecorderPage() {
     setSaved(false);
     setSaveError(null);
     setScreenshotUrl(null);
-    setStatus('recording');
+    setStatus('starting');
     setUrlInput(baseUrl);
     baseUrlRef.current = baseUrl;
 
@@ -139,6 +139,7 @@ export default function RecorderPage() {
     const { sessionId: id } = (await res.json()) as { sessionId: string };
     setSessionId(id);
     sessionIdRef.current = id;
+    setStatus('recording');
 
     const es = new EventSource(`/api/recorder/stream?sessionId=${id}`);
     esRef.current = es;
@@ -350,6 +351,13 @@ export default function RecorderPage() {
           </div>
         ) : (
           <div className="flex items-center gap-2">
+            {status === 'starting' && (
+              <>
+                <div className="w-4 h-4 rounded-full border-2 border-accent/30 border-t-accent animate-spin shrink-0" />
+                <span className="text-sm text-fg-muted">Starting browser…</span>
+                <span className="flex-1 text-xs text-fg-subtle font-mono truncate">{baseUrl}</span>
+              </>
+            )}
             {status === 'recording' && (
               <>
                 <button
@@ -420,8 +428,17 @@ export default function RecorderPage() {
             </div>
             <div className="flex-1 overflow-auto flex items-start justify-center bg-black/30">
               {!screenshotUrl ? (
-                <div className="flex items-center justify-center w-full h-full text-fg-subtle text-sm font-mono">
-                  {status === 'recording' ? 'Starting browser…' : 'No preview'}
+                <div className="flex flex-col items-center justify-center w-full h-full gap-3 text-fg-subtle">
+                  {status === 'starting' || status === 'recording' ? (
+                    <>
+                      <div className="w-8 h-8 rounded-full border-2 border-accent/20 border-t-accent animate-spin" />
+                      <span className="text-sm">
+                        {status === 'starting' ? 'Launching browser…' : 'Waiting for screenshot…'}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-sm">No preview</span>
+                  )}
                 </div>
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -458,7 +475,9 @@ export default function RecorderPage() {
               <div className="flex-1 overflow-y-auto p-2 space-y-0.5 log-scroll">
                 {steps.length === 0 ? (
                   <p className="text-fg-subtle text-xs font-mono text-center py-6">
-                    {status === 'recording'
+                    {status === 'starting'
+                      ? 'Starting browser…'
+                      : status === 'recording'
                       ? 'Click in the browser to capture steps…'
                       : 'No steps captured'}
                   </p>

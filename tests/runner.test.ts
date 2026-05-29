@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { IBrowserEngine } from '../src/engine/interface.js';
-import type { DeviceProfile, A11yIssue, UISnapshot } from '../src/types.js';
+import type { DeviceProfile, A11yIssue, UISnapshot, PageSnapshot } from '../src/types.js';
 
 // ---------------------------------------------------------------------------
 // DeviceMatchFilter logic (extracted from runner — test the unit in isolation)
@@ -116,6 +116,16 @@ class MockBrowserEngine implements IBrowserEngine {
 
   getAriaSnapshot(): Promise<UISnapshot> {
     return Promise.resolve({ url: this.url, title: 'Test', ariaTree: '- generic "body"' });
+  }
+
+  getPageSnapshot(): Promise<PageSnapshot> {
+    return Promise.resolve({
+      url: this.url,
+      title: 'Test',
+      ariaTree: '- generic "body"',
+      elements: [],
+      truncated: false,
+    });
   }
 
   runA11yCheck(): Promise<A11yIssue[]> {

@@ -1,6 +1,6 @@
 ---
 suite: Recorded Session
-base_url: https://www.google.com/
+base_url: https://www.google.com
 tags: [recorded]
 ---
 
@@ -8,9 +8,9 @@ tags: [recorded]
 priority: medium
 
 - Navigate to /
-- Navigate to /
-- Navigate to /?zx=1779088571642
-- Click: Search
-- Navigate to /search?q=rockstar+games&sca_esv=419882b0705f79b1&source=hp&ei=ubwKaqLRMLbD5OUP9NDD0Qw&iflsig=AFdpzrgAAAAAagrKyTXIaeVNVZpRHtMF3M3jzH-AtrjP&ved=0ahUKEwjikeixpcKUAxW2IbkGHXToMMoQ4dUDCA8&uact=5&oq=rockstar+games&gs_lp=Egdnd3Mtd2l6Ig5yb2Nrc3RhciBnYW1lczIREC4YgAQYsQMYgwEYxwEY0QMyCxAAGIAEGLEDGIMBMgsQABiABBixAxiDATILEAAYgAQYsQMYgwEyCBAuGIAEGLEDMgsQABiABBixAxiDATILEAAYgAQYsQMYgwEyBRAAGIAEMggQABiABBixAzIFEAAYgARI0mdQ3S9Y4VJwAXgAkAEAmAGeAaABqQ2qAQQzLjExuAEDyAEA-AEBmAIPoAKXD6gCCsICChAAGAMYjwEY6gLCAgwQABgDGI8BGOoCGArCAg4QABiABBiKBRixAxiDAcICCxAuGIMBGLEDGIAEwgILEC4YgAQYsQMYgwHCAg4QLhiABBixAxjHARjRA8ICERAuGIMBGMcBGLEDGNEDGIAEwgILEC4YgAQYxwEYrwHCAggQLhixAxiABJgDIPEFPSdhLfSQOhSSBwQxLjE0oAf-kwGyBwQwLjE0uAf3DsIHBjMtMTMuMsgHwgGACAE&sclient=gws-wiz
-- Navigate to /sorry/index?continue=https://www.google.com/search%3Fq%3Drockstar%2Bgames%26sca_esv%3D419882b0705f79b1%26source%3Dhp%26ei%3DubwKaqLRMLbD5OUP9NDD0Qw%26iflsig%3DAFdpzrgAAAAAagrKyTXIaeVNVZpRHtMF3M3jzH-AtrjP%26ved%3D0ahUKEwjikeixpcKUAxW2IbkGHXToMMoQ4dUDCA8%26uact%3D5%26oq%3Drockstar%2Bgames%26gs_lp%3DEgdnd3Mtd2l6Ig5yb2Nrc3RhciBnYW1lczIREC4YgAQYsQMYgwEYxwEY0QMyCxAAGIAEGLEDGIMBMgsQABiABBixAxiDATILEAAYgAQYsQMYgwEyCBAuGIAEGLEDMgsQABiABBixAxiDATILEAAYgAQYsQMYgwEyBRAAGIAEMggQABiABBixAzIFEAAYgARI0mdQ3S9Y4VJwAXgAkAEAmAGeAaABqQ2qAQQzLjExuAEDyAEA-AEBmAIPoAKXD6gCCsICChAAGAMYjwEY6gLCAgwQABgDGI8BGOoCGArCAg4QABiABBiKBRixAxiDAcICCxAuGIMBGLEDGIAEwgILEC4YgAQYsQMYgwHCAg4QLhiABBixAxjHARjRA8ICERAuGIMBGMcBGLEDGNEDGIAEwgILEC4YgAQYxwEYrwHCAggQLhixAxiABJgDIPEFPSdhLfSQOhSSBwQxLjE0oAf-kwGyBwQwLjE0uAf3DsIHBjMtMTMuMsgHwgGACAE%26sclient%3Dgws-wiz%26sei%3DzLwKat-4MZvCp84Pi9jfMA&q=EhAkBQIBwBNaP6SFM--kgM4RGM75qtAGIjCGI7OTIeVklH0vBJYv4P9_L7PPxkr-9ki3-Ma9yY1-8mBP1hzxf4R7xPP8X_U9P0AyAVJaAUM
+- Assert: search box is visible
+- Fill search: Rockstar Games
+- Press: Enter
+- Assert: search results are visible
+- Assert: results mention "Rockstar"
 - Screenshot: end-state

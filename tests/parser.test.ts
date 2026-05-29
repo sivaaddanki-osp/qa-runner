@@ -222,6 +222,48 @@ describe('parseMarkdownFile', () => {
 });
 
 // ---------------------------------------------------------------------------
+// parser robustness
+// ---------------------------------------------------------------------------
+
+describe('parser robustness', () => {
+  it('expands ${ENV} references in step values', () => {
+    process.env.QA_TEST_USER = 'alice@example.com';
+    const step = parseStep('- Fill email: ${QA_TEST_USER}');
+    expect(step.value).toBe('alice@example.com');
+    delete process.env.QA_TEST_USER;
+  });
+
+  it('leaves unset ${ENV} references intact', () => {
+    delete process.env.QA_DEFINITELY_UNSET;
+    const step = parseStep('- Navigate to ${QA_DEFINITELY_UNSET}/path');
+    expect(step.target).toBe('${QA_DEFINITELY_UNSET}/path');
+  });
+
+  it('expands ${ENV} in frontmatter base_url', () => {
+    process.env.QA_BASE = 'https://env.example.com';
+    writeFileSync(
+      join(TMP, 'env.qa.md'),
+      `---\nbase_url: \${QA_BASE}\n---\n\n## Test: T\n\n- Navigate to /\n`,
+    );
+    const suite = parseMarkdownFile(join(TMP, 'env.qa.md'), 'root');
+    expect(suite.config.base_url).toBe('https://env.example.com');
+    delete process.env.QA_BASE;
+  });
+
+  it('splits quoted-comma array fields without mis-splitting', () => {
+    const md = `---\nsuite: S\n---\n\n## Test: T\ntags: ["smoke, slow", regression]\n\n- Navigate to /\n`;
+    writeFileSync(join(TMP, 'arr.qa.md'), md);
+    const suite = parseMarkdownFile(join(TMP, 'arr.qa.md'), 'root');
+    expect(suite.tests[0].tags).toEqual(['smoke, slow', 'regression']);
+  });
+
+  it('keeps unrecognised step verbs as unknown', () => {
+    const step = parseStep('- Lick: the Save button');
+    expect(step.type).toBe('unknown');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // resolveInput — single file
 // ---------------------------------------------------------------------------
 

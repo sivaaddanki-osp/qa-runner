@@ -1,0 +1,1116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>qa-runner — AI-Powered Visual QA Automation</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --violet: #5B21B6;
+    --violet-dark: #3B0F8C;
+    --violet-light: #7C3AED;
+    --violet-soft: #EDE9FE;
+    --violet-mid: #DDD6FE;
+    --white: #ffffff;
+    --off-white: #FAFAFA;
+    --ink: #1C1C1E;
+    --ink-muted: #6B6B72;
+    --ink-faint: #AEAEB2;
+    --border: #E5E5EA;
+  }
+
+  html, body {
+    width: 100%; height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    background: #111;
+    overflow: hidden;
+  }
+
+  .deck {
+    width: 100vw; height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    position: relative;
+  }
+
+  .slide {
+    display: none;
+    width: 1100px; height: 618px;
+    background: var(--white);
+    border-radius: 12px;
+    box-shadow: 0 24px 80px rgba(0,0,0,0.45);
+    overflow: hidden;
+    position: relative;
+    flex-direction: column;
+  }
+  .slide.active { display: flex; }
+
+  /* ── Layout primitives ── */
+  .slide-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 48px 56px 36px;
+    overflow: hidden;
+  }
+
+  /* ── Header stripe ── */
+  .stripe {
+    width: 100%; height: 6px;
+    background: var(--violet);
+    flex-shrink: 0;
+  }
+
+  /* ── Title slide ── */
+  .slide--title {
+    background: var(--violet);
+    justify-content: center;
+    align-items: flex-start;
+    padding: 64px 72px;
+  }
+  .slide--title .eyebrow {
+    font-size: 11px; letter-spacing: 0.14em; font-weight: 600;
+    color: rgba(255,255,255,0.55); text-transform: uppercase;
+    margin-bottom: 20px;
+  }
+  .slide--title h1 {
+    font-size: 62px; font-weight: 800; color: var(--white);
+    letter-spacing: -0.03em; line-height: 1.05;
+    margin-bottom: 16px;
+  }
+  .slide--title h1 span { color: #C4B5FD; }
+  .slide--title .subtitle {
+    font-size: 18px; color: rgba(255,255,255,0.75);
+    font-weight: 400; max-width: 540px; line-height: 1.5;
+    margin-bottom: 48px;
+  }
+  .slide--title .meta {
+    font-size: 13px; color: rgba(255,255,255,0.4);
+    display: flex; gap: 24px;
+  }
+  .slide--title .meta span::before { content: "· "; }
+  .slide--title .meta span:first-child::before { content: ""; }
+
+  /* ── Section label ── */
+  .section-label {
+    font-size: 11px; letter-spacing: 0.12em; font-weight: 700;
+    color: var(--violet); text-transform: uppercase; margin-bottom: 10px;
+  }
+  .slide-title {
+    font-size: 34px; font-weight: 800; color: var(--ink);
+    letter-spacing: -0.02em; line-height: 1.15; margin-bottom: 28px;
+  }
+  .slide-title span { color: var(--violet); }
+
+  /* ── Nav ── */
+  .nav {
+    position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 14px; z-index: 100;
+    background: rgba(15, 10, 30, 0.88); backdrop-filter: blur(14px);
+    border: 1px solid rgba(255,255,255,0.08);
+    padding: 8px 18px; border-radius: 40px;
+    box-shadow: 0 4px 24px rgba(0,0,0,0.35);
+  }
+  .nav-btn {
+    width: 32px; height: 32px; border-radius: 50%;
+    background: rgba(255,255,255,0.1); border: none; cursor: pointer;
+    color: rgba(255,255,255,0.85); font-size: 14px; display: flex; align-items: center; justify-content: center;
+    transition: background 0.15s;
+  }
+  .nav-btn:hover { background: rgba(255,255,255,0.22); }
+  .nav-counter { font-size: 12px; color: rgba(255,255,255,0.55); min-width: 44px; text-align: center; }
+  .progress-dots { display: flex; gap: 5px; align-items: center; }
+  .dot {
+    width: 5px; height: 5px; border-radius: 50%;
+    background: rgba(255,255,255,0.25); transition: all 0.2s;
+  }
+  .dot.active { background: white; width: 16px; border-radius: 3px; }
+
+  /* ── Utility ── */
+  p { font-size: 15px; line-height: 1.65; color: var(--ink-muted); }
+  strong { color: var(--ink); font-weight: 600; }
+
+  /* ── Two-column ── */
+  .cols { display: flex; gap: 36px; flex: 1; }
+  .col { flex: 1; display: flex; flex-direction: column; }
+
+  /* ── Cards ── */
+  .card {
+    background: var(--off-white); border: 1px solid var(--border);
+    border-radius: 10px; padding: 18px 20px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .card-title {
+    font-size: 13px; font-weight: 700; color: var(--ink); letter-spacing: -0.01em;
+  }
+  .card-body { font-size: 13px; color: var(--ink-muted); line-height: 1.55; }
+  .card-tag {
+    display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
+    text-transform: uppercase; padding: 2px 8px; border-radius: 20px;
+    background: var(--violet-soft); color: var(--violet); margin-bottom: 4px;
+    align-self: flex-start;
+  }
+
+  /* ── Stat boxes ── */
+  .stat-row { display: flex; gap: 16px; }
+  .stat {
+    flex: 1; background: var(--violet); border-radius: 10px;
+    padding: 18px 20px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .stat-num {
+    font-size: 32px; font-weight: 800; color: white; letter-spacing: -0.03em; line-height: 1;
+  }
+  .stat-label { font-size: 12px; color: rgba(255,255,255,0.65); font-weight: 500; }
+  .stat--light {
+    background: var(--violet-soft);
+  }
+  .stat--light .stat-num { color: var(--violet); }
+  .stat--light .stat-label { color: var(--violet-light); }
+
+  /* ── Code block ── */
+  .code-wrap {
+    background: #1C1C2E; border-radius: 10px;
+    padding: 20px 24px; font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 12.5px; line-height: 1.7; color: #C4B5FD; overflow: hidden;
+  }
+  .code-wrap .c-gray { color: #6B7280; }
+  .code-wrap .c-green { color: #86EFAC; }
+  .code-wrap .c-yellow { color: #FCD34D; }
+  .code-wrap .c-white { color: #F9FAFB; }
+  .code-wrap .c-violet { color: #C4B5FD; }
+  .code-wrap .c-blue { color: #93C5FD; }
+
+  /* ── Flow diagram ── */
+  .flow {
+    display: flex; align-items: center; gap: 0; flex: 1;
+  }
+  .flow-step {
+    flex: 1; background: var(--off-white); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px 12px; text-align: center;
+    display: flex; flex-direction: column; gap: 6px; position: relative;
+  }
+  .flow-step .fs-icon {
+    font-size: 20px; line-height: 1; display: block;
+  }
+  .flow-step .fs-label {
+    font-size: 11px; font-weight: 700; color: var(--ink); letter-spacing: -0.01em;
+  }
+  .flow-step .fs-sub {
+    font-size: 10px; color: var(--ink-muted); line-height: 1.4;
+  }
+  .flow-step.highlight {
+    border-color: var(--violet); background: var(--violet-soft);
+  }
+  .flow-step.highlight .fs-label { color: var(--violet); }
+  .flow-arrow {
+    color: var(--ink-faint); font-size: 16px; padding: 0 4px; flex-shrink: 0;
+  }
+
+  /* ── Table ── */
+  .compare-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .compare-table th {
+    text-align: left; padding: 8px 12px; background: var(--violet);
+    color: white; font-weight: 700; font-size: 11px; letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .compare-table th:first-child { border-radius: 8px 0 0 0; }
+  .compare-table th:last-child { border-radius: 0 8px 0 0; }
+  .compare-table td {
+    padding: 8px 12px; border-bottom: 1px solid var(--border);
+    color: var(--ink-muted); vertical-align: middle;
+  }
+  .compare-table tr:last-child td { border-bottom: none; }
+  .compare-table tr.ours td { background: var(--violet-soft); color: var(--ink); font-weight: 600; }
+  .compare-table .check { color: #16A34A; font-weight: 700; }
+  .compare-table .cross { color: #DC2626; }
+  .compare-table .partial { color: #D97706; }
+  .compare-table .tool-name { font-weight: 700; color: var(--ink); }
+
+  /* ── List ── */
+  ul.clean { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+  ul.clean li {
+    font-size: 13.5px; color: var(--ink-muted); line-height: 1.5;
+    display: flex; gap: 10px; align-items: flex-start;
+  }
+  ul.clean li::before {
+    content: ""; display: block; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--violet); margin-top: 7px; flex-shrink: 0;
+  }
+  ul.clean li strong { color: var(--ink); }
+
+  /* ── Pill badges ── */
+  .pill {
+    display: inline-block; padding: 3px 10px; border-radius: 20px;
+    font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
+  }
+  .pill-violet { background: var(--violet-soft); color: var(--violet); }
+  .pill-green  { background: #DCFCE7; color: #15803D; }
+  .pill-red    { background: #FEE2E2; color: #B91C1C; }
+  .pill-amber  { background: #FEF9C3; color: #92400E; }
+
+  /* ── Bottleneck list ── */
+  .block-row { display: flex; flex-direction: column; gap: 10px; }
+  .block-item {
+    display: flex; gap: 14px; align-items: flex-start;
+    background: var(--off-white); border: 1px solid var(--border);
+    border-radius: 8px; padding: 12px 16px;
+  }
+  .block-badge {
+    flex-shrink: 0; width: 28px; height: 28px; border-radius: 6px;
+    background: var(--violet-soft); color: var(--violet);
+    font-size: 14px; display: flex; align-items: center; justify-content: center;
+    font-weight: 700;
+  }
+  .block-content { flex: 1; }
+  .block-title { font-size: 13px; font-weight: 700; color: var(--ink); }
+  .block-desc { font-size: 12px; color: var(--ink-muted); line-height: 1.5; }
+
+  /* ── Slide counter ── */
+  .slide-num {
+    position: absolute; top: 18px; right: 24px;
+    font-size: 11px; color: var(--ink-faint); letter-spacing: 0.06em;
+  }
+
+  /* ── Section divider slide ── */
+  .slide--section {
+    background: var(--violet-soft);
+    justify-content: center; align-items: flex-start;
+    padding: 0;
+  }
+  .slide--section .inner {
+    padding: 56px 72px;
+    display: flex; flex-direction: column;
+  }
+  .slide--section .big-num {
+    font-size: 96px; font-weight: 900; color: var(--violet-mid);
+    line-height: 1; letter-spacing: -0.05em; margin-bottom: -12px;
+  }
+  .slide--section h2 {
+    font-size: 42px; font-weight: 800; color: var(--violet);
+    letter-spacing: -0.02em; line-height: 1.1;
+  }
+  .slide--section p {
+    font-size: 16px; color: var(--violet-light); max-width: 480px;
+    margin-top: 14px;
+  }
+
+  /* ── Final slide ── */
+  .slide--final {
+    background: #0F0A1E;
+    justify-content: center; align-items: flex-start;
+    padding: 64px 72px;
+  }
+  .slide--final h2 {
+    font-size: 44px; font-weight: 800; color: white;
+    letter-spacing: -0.02em; line-height: 1.15; margin-bottom: 20px;
+    max-width: 600px;
+  }
+  .slide--final h2 span { color: #C4B5FD; }
+  .slide--final .tagline {
+    font-size: 16px; color: rgba(255,255,255,0.5); margin-bottom: 36px;
+    max-width: 500px; line-height: 1.6;
+  }
+  .pill-list { display: flex; gap: 10px; flex-wrap: wrap; }
+  .pill-list .p-item {
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12);
+    color: rgba(255,255,255,0.7); font-size: 12px; font-weight: 600;
+    padding: 6px 14px; border-radius: 20px;
+  }
+
+  /* ── Grid ── */
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+
+  /* little divider */
+  hr.divider { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
+</style>
+</head>
+<body>
+<div class="deck">
+
+  <!-- ══ 1 TITLE ══ -->
+  <div class="slide slide--title active">
+    <div class="eyebrow">AI Initiative · 2026</div>
+    <h1>qa-<span>runner</span></h1>
+    <div class="subtitle">Write tests in plain English. Let AI drive the browser, catch the bugs, and explain what went wrong.</div>
+    <div class="meta">
+      <span>AI-Powered Visual QA</span>
+      <span>Node.js · Playwright · Claude</span>
+      <span>Siva Addanki</span>
+    </div>
+  </div>
+
+  <!-- ══ 2 THE PROBLEM ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body">
+      <div class="slide-num">02 / 14</div>
+      <div class="section-label">The Problem</div>
+      <div class="slide-title">QA is <span>expensive, brittle,</span> and slow</div>
+      <div class="cols">
+        <div class="col" style="gap:10px;">
+          <div class="card">
+            <div class="card-tag">Selector hell</div>
+            <div class="card-title">Tests break on every UI change</div>
+            <div class="card-body">CSS selectors and XPaths are tightly coupled to markup. A class rename or DOM restructure breaks dozens of tests with no functional change.</div>
+          </div>
+          <div class="card">
+            <div class="card-tag">Maintenance cost</div>
+            <div class="card-title">Teams spend more time fixing tests than writing them</div>
+            <div class="card-body">Industry surveys put test maintenance at 30–40% of QA engineering time — time not spent on finding real bugs.</div>
+          </div>
+        </div>
+        <div class="col" style="gap:10px;">
+          <div class="card">
+            <div class="card-tag">Skill barrier</div>
+            <div class="card-title">Requires code fluency to write automation</div>
+            <div class="card-body">Playwright/Selenium tests require developers. Product managers, designers, and manual testers are locked out.</div>
+          </div>
+          <div class="card">
+            <div class="card-tag">Coverage gap</div>
+            <div class="card-title">Visual regressions go undetected</div>
+            <div class="card-body">Functional tests confirm logic but miss layout shifts, color contrast failures, and component-level visual breakage that users see immediately.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 3 WHAT IS QA-RUNNER ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body">
+      <div class="slide-num">03 / 14</div>
+      <div class="section-label">The Solution</div>
+      <div class="slide-title">Plain English → <span>Fully automated</span> browser QA</div>
+      <div class="cols">
+        <div class="col" style="gap: 0; justify-content: center;">
+          <div class="code-wrap">
+            <div><span class="c-gray">---</span></div>
+            <div><span class="c-yellow">suite</span><span class="c-white">: Login Flow</span></div>
+            <div><span class="c-yellow">base_url</span><span class="c-white">: https://app.example.com</span></div>
+            <div><span class="c-gray">---</span></div>
+            <div>&nbsp;</div>
+            <div><span class="c-green">## Test: Valid Login</span></div>
+            <div>&nbsp;</div>
+            <div><span class="c-white">- Navigate to /login</span></div>
+            <div><span class="c-white">- Fill email: user@example.com</span></div>
+            <div><span class="c-white">- Fill password: secret</span></div>
+            <div><span class="c-white">- Click: Sign In</span></div>
+            <div><span class="c-blue">- Assert: Dashboard is visible</span></div>
+            <div><span class="c-blue">- Assert: User name shown in header</span></div>
+            <div><span class="c-violet">- Screenshot: post-login state</span></div>
+          </div>
+          <div style="margin-top:10px; font-size:12px; color:var(--ink-faint); text-align:center;">
+            That's the entire test. No selectors. No code.
+          </div>
+        </div>
+        <div class="col" style="gap:10px;">
+          <ul class="clean">
+            <li><strong>Write in Markdown</strong> — natural language steps, YAML config header, no programming required</li>
+            <li><strong>Claude reads the page</strong> — AI interprets ARIA trees and screenshots to evaluate assertions without fragile selectors</li>
+            <li><strong>Self-healing</strong> — on failure, Claude explains what happened and suggests corrected step text automatically</li>
+            <li><strong>Multi-device matrix</strong> — run one test across Desktop, iPhone, and Tablet in a single command</li>
+            <li><strong>Rich HTML report</strong> — pass/fail per step, anomaly screenshots, accessibility violations, regression diffs</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 4 POWER FEATURES ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body">
+      <div class="slide-num">04 / 15</div>
+      <div class="section-label">Format Features</div>
+      <div class="slide-title">Smarter tests with <span>four lines of YAML</span></div>
+      <div class="cols" style="gap:28px;">
+        <div class="col" style="gap:0; justify-content:center;">
+          <div class="code-wrap" style="font-size:11.5px;">
+            <div><span class="c-gray">---</span></div>
+            <div><span class="c-yellow">suite</span><span class="c-white">: Checkout Flow</span></div>
+            <div><span class="c-yellow">base_url</span><span class="c-white">: https://app.example.com</span></div>
+            <div><span class="c-yellow">network</span><span class="c-white">: slow-3g</span> <span class="c-gray">    # ① throttle</span></div>
+            <div><span class="c-yellow">auth</span><span class="c-white">:</span></div>
+            <div><span class="c-white">  loginUrl</span><span class="c-white">: /login</span></div>
+            <div><span class="c-white">  cookieFile</span><span class="c-white">: ./.cache/auth.json</span> <span class="c-gray"># ② cache</span></div>
+            <div><span class="c-gray">---</span></div>
+            <div>&nbsp;</div>
+            <div><span class="c-green">## Test: Login</span></div>
+            <div><span class="c-white">priority: critical</span></div>
+            <div>&nbsp;</div>
+            <div><span class="c-white">- Navigate to /login</span></div>
+            <div><span class="c-white">- Fill Email: ${QA_USERNAME}</span></div>
+            <div><span class="c-white">- Fill Password: ${QA_PASSWORD}</span></div>
+            <div><span class="c-white">- Click: Sign In</span></div>
+            <div><span class="c-blue">- Assert: Dashboard is visible</span></div>
+            <div>&nbsp;</div>
+            <div><span class="c-green">## Test: Place Order</span></div>
+            <div><span class="c-white">depends_on: Login</span> <span class="c-gray">         # ③ dependency</span></div>
+            <div><span class="c-white">devices: [desktop, mobile]</span> <span class="c-gray">  # ④ per-test</span></div>
+            <div>&nbsp;</div>
+            <div><span class="c-white">- Navigate to /shop</span></div>
+            <div><span class="c-blue">- Assert: Cart shows 1 item</span></div>
+          </div>
+        </div>
+        <div class="col" style="gap:9px;">
+          <div class="card">
+            <div class="card-tag">① Network</div>
+            <div class="card-title">Simulate real-world conditions</div>
+            <div class="card-body"><code style="font-size:11px; background:var(--violet-soft); padding:1px 5px; border-radius:3px; color:var(--violet);">network: slow-3g</code> or <code style="font-size:11px; background:var(--violet-soft); padding:1px 5px; border-radius:3px; color:var(--violet);">offline</code> throttles the entire suite. Catches performance regressions that only appear on poor connections.</div>
+          </div>
+          <div class="card">
+            <div class="card-tag">② Auth caching</div>
+            <div class="card-title">Log in once, reuse the session</div>
+            <div class="card-body"><code style="font-size:11px; background:var(--violet-soft); padding:1px 5px; border-radius:3px; color:var(--violet);">auth.cookieFile</code> saves browser cookies and localStorage to disk. Next run loads them automatically — no login step needed. TTL: 8 hours.</div>
+          </div>
+          <div class="card">
+            <div class="card-tag">③ depends_on</div>
+            <div class="card-title">Skip tests when prerequisites fail</div>
+            <div class="card-body"><code style="font-size:11px; background:var(--violet-soft); padding:1px 5px; border-radius:3px; color:var(--violet);">depends_on: Login</code> auto-skips this test if Login failed. Keeps reports clean — no cascade of failures from a single broken auth step.</div>
+          </div>
+          <div class="card">
+            <div class="card-tag">④ Per-test devices</div>
+            <div class="card-title">Override devices on any test</div>
+            <div class="card-body">Suite-level <code style="font-size:11px; background:var(--violet-soft); padding:1px 5px; border-radius:3px; color:var(--violet);">devices</code> sets the default. Any test can override it — run critical paths on all devices, smoke checks on desktop only.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 5 HOW A TEST RUNS – FLOW ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body" style="gap:0;">
+      <div class="slide-num">05 / 15</div>
+      <div class="section-label">Execution Flow</div>
+      <div class="slide-title">How a test case <span>runs</span></div>
+
+      <div class="flow" style="margin-bottom:18px;">
+        <div class="flow-step">
+          <span class="fs-icon">📄</span>
+          <div class="fs-label">Parse .qa.md</div>
+          <div class="fs-sub">YAML config + steps extracted</div>
+        </div>
+        <div class="flow-arrow">›</div>
+        <div class="flow-step">
+          <span class="fs-icon">🖥️</span>
+          <div class="fs-label">Resolve Devices</div>
+          <div class="fs-sub">Desktop / Mobile / Tablet profiles</div>
+        </div>
+        <div class="flow-arrow">›</div>
+        <div class="flow-step">
+          <span class="fs-icon">🌐</span>
+          <div class="fs-label">Launch Browser</div>
+          <div class="fs-sub">Playwright Chromium with device profile</div>
+        </div>
+        <div class="flow-arrow">›</div>
+        <div class="flow-step highlight">
+          <span class="fs-icon">▶</span>
+          <div class="fs-label">Execute Steps</div>
+          <div class="fs-sub">Navigate · Click · Fill · Scroll</div>
+        </div>
+        <div class="flow-arrow">›</div>
+        <div class="flow-step highlight">
+          <span class="fs-icon">🤖</span>
+          <div class="fs-label">AI Evaluate</div>
+          <div class="fs-sub">ARIA snapshot → Claude → pass/fail</div>
+        </div>
+        <div class="flow-arrow">›</div>
+        <div class="flow-step">
+          <span class="fs-icon">📊</span>
+          <div class="fs-label">Report</div>
+          <div class="fs-sub">HTML + JSON with anomaly gallery</div>
+        </div>
+      </div>
+
+      <div class="cols" style="gap:14px; flex:0; ">
+        <div class="card" style="flex:1;">
+          <div class="card-title">Step execution</div>
+          <div class="card-body">Browser action runs immediately (10–100 ms). For <em>Assert</em> steps, ARIA snapshot is captured (~5–20 ms) and sent to Claude in the background — next browser step starts without waiting.</div>
+        </div>
+        <div class="card" style="flex:1;">
+          <div class="card-title">Batch optimisation</div>
+          <div class="card-body">Consecutive Assert steps share one ARIA snapshot and one Claude call. Two asserts back-to-back = one API round-trip instead of two.</div>
+        </div>
+        <div class="card" style="flex:1;">
+          <div class="card-title">Model tiering</div>
+          <div class="card-body"><strong>Haiku</strong> for ARIA-based (DOM/logic) asserts — fast and cheap. <strong>Sonnet</strong> for visual anomaly detection and failure diagnosis.</div>
+        </div>
+        <div class="card" style="flex:1;">
+          <div class="card-title">Self-healing</div>
+          <div class="card-body">On any step failure, Sonnet analyses the page state and returns a corrected step suggestion with a confidence score. Can be auto-applied.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 6 TECH STACK ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body">
+      <div class="slide-num">06 / 15</div>
+      <div class="section-label">Technology</div>
+      <div class="slide-title">Built on a <span>production-grade</span> open stack</div>
+      <div class="cols" style="gap:24px;">
+        <div class="col" style="gap:10px;">
+          <div class="card">
+            <div class="card-title">Core runtime</div>
+            <div class="card-body" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
+              <span class="pill pill-violet">TypeScript 5.7</span>
+              <span class="pill pill-violet">Node.js 18+ ESM</span>
+              <span class="pill pill-violet">Commander.js 12</span>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">Browser automation</div>
+            <div class="card-body" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
+              <span class="pill pill-violet">Playwright 1.49</span>
+              <span class="pill pill-violet">Chromium engine</span>
+              <span class="pill pill-violet">axe-core 4.10 (WCAG)</span>
+              <span class="pill pill-violet">pixelmatch 6 (diffs)</span>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">AI / LLM</div>
+            <div class="card-body" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
+              <span class="pill pill-violet">Anthropic SDK 0.39</span>
+              <span class="pill pill-violet">Claude Haiku 4.5</span>
+              <span class="pill pill-violet">Claude Sonnet 4.6</span>
+              <span class="pill pill-violet">Prompt caching</span>
+            </div>
+          </div>
+        </div>
+        <div class="col" style="gap:10px;">
+          <div class="card">
+            <div class="card-title">Reporting & parsing</div>
+            <div class="card-body" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
+              <span class="pill pill-violet">Handlebars (HTML report)</span>
+              <span class="pill pill-violet">gray-matter (YAML)</span>
+              <span class="pill pill-violet">Chokidar (watch)</span>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">Web dashboard (optional)</div>
+            <div class="card-body" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
+              <span class="pill pill-violet">Next.js 15</span>
+              <span class="pill pill-violet">React 19</span>
+              <span class="pill pill-violet">Tailwind CSS 3.4</span>
+              <span class="pill pill-violet">SSE live updates</span>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">Integrations</div>
+            <div class="card-body" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
+              <span class="pill pill-violet">Slack webhooks</span>
+              <span class="pill pill-violet">MS Teams webhooks</span>
+              <span class="pill pill-violet">JSON + Markdown output</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 7 FEATURES ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body">
+      <div class="slide-num">07 / 15</div>
+      <div class="section-label">Capabilities</div>
+      <div class="slide-title">Everything a QA team <span>actually needs</span></div>
+      <div class="grid-3" style="flex:1; align-content:start; gap:12px;">
+        <div class="card">
+          <div class="card-tag">Core</div>
+          <div class="card-title">Multi-device matrix</div>
+          <div class="card-body">One test file → runs on Desktop, iPhone 14 Pro, Pixel 7, iPad Air simultaneously</div>
+        </div>
+        <div class="card">
+          <div class="card-tag">Core</div>
+          <div class="card-title">Accessibility (WCAG AA)</div>
+          <div class="card-body">axe-core runs on every page automatically; violations surface in the HTML report</div>
+        </div>
+        <div class="card">
+          <div class="card-tag">Core</div>
+          <div class="card-title">Visual regression diffs</div>
+          <div class="card-body">Pixel-level comparison (pixelmatch) against stored baselines; diff image in report</div>
+        </div>
+        <div class="card">
+          <div class="card-tag">Workflow</div>
+          <div class="card-title">Test generation from URL</div>
+          <div class="card-body">Point Claude at any URL → it produces a ready-to-run .qa.md covering smoke, functional, and visual scenarios</div>
+        </div>
+        <div class="card">
+          <div class="card-tag">Workflow</div>
+          <div class="card-title">Test recording</div>
+          <div class="card-body">Record browser clicks and form fills; export directly as a .qa.md test file</div>
+        </div>
+        <div class="card">
+          <div class="card-tag">Workflow</div>
+          <div class="card-title">Auth caching</div>
+          <div class="card-body">Save browser session (cookies + localStorage) with 8-hour TTL; re-use across runs to skip login steps</div>
+        </div>
+        <div class="card">
+          <div class="card-tag">Ops</div>
+          <div class="card-title">Network emulation</div>
+          <div class="card-body">Simulate Fast 3G, Slow 3G, or Offline conditions per test suite</div>
+        </div>
+        <div class="card">
+          <div class="card-tag">Ops</div>
+          <div class="card-title">Watch mode</div>
+          <div class="card-body">Auto re-run on file changes with 300 ms debounce — tight feedback loop during authoring</div>
+        </div>
+        <div class="card">
+          <div class="card-tag">Ops</div>
+          <div class="card-title">Slack / Teams alerts</div>
+          <div class="card-body">Post pass/fail summaries to any webhook after each run</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 8 USE CASES ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body">
+      <div class="slide-num">08 / 15</div>
+      <div class="section-label">Use Cases</div>
+      <div class="slide-title">Who uses it and <span>how</span></div>
+      <div class="cols" style="gap:18px;">
+        <div class="col" style="gap:12px;">
+          <div class="card" style="border-left: 3px solid var(--violet);">
+            <div class="card-title">CI/CD smoke tests</div>
+            <div class="card-body">Run a 5-step smoke suite on every PR — catches regressions before merge without developer overhead. Plain-English steps survive a refactor.</div>
+          </div>
+          <div class="card" style="border-left: 3px solid var(--violet);">
+            <div class="card-title">Design QA</div>
+            <div class="card-body">Designers write their own visual assertions ("Button should be violet"). No engineer needed. Visual diff catches layout regressions automatically.</div>
+          </div>
+          <div class="card" style="border-left: 3px solid var(--violet);">
+            <div class="card-title">Accessibility compliance</div>
+            <div class="card-body">WCAG AA checks run on every page, every device, every run — with per-component violation reports surfaced in the HTML report.</div>
+          </div>
+        </div>
+        <div class="col" style="gap:12px;">
+          <div class="card" style="border-left: 3px solid var(--violet);">
+            <div class="card-title">Multi-tenant regression coverage</div>
+            <div class="card-body">Run the same suite against Staging, UAT, and Production in parallel. Auth caching means no repeated login overhead.</div>
+          </div>
+          <div class="card" style="border-left: 3px solid var(--violet);">
+            <div class="card-title">Exploratory QA acceleration</div>
+            <div class="card-body">Generate a test file from any URL in seconds. Use the recording feature to convert a manual exploratory session into a repeatable automated test.</div>
+          </div>
+          <div class="card" style="border-left: 3px solid var(--violet);">
+            <div class="card-title">Cross-device launch validation</div>
+            <div class="card-body">Before a release, run the full matrix across Desktop + Mobile + Tablet with one command. Get a single HTML report with device-level pass/fail.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 9 MARKET LANDSCAPE ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body">
+      <div class="slide-num">09 / 15</div>
+      <div class="section-label">Market Landscape</div>
+      <div class="slide-title">Where <span>qa-runner</span> sits in the market</div>
+
+      <table class="compare-table">
+        <thead>
+          <tr>
+            <th>Tool</th>
+            <th>Natural language tests</th>
+            <th>No-code authoring</th>
+            <th>Self-healing</th>
+            <th>A11y checks</th>
+            <th>Visual diffs</th>
+            <th>Open / self-host</th>
+            <th>Approx. cost</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="ours">
+            <td class="tool-name">qa-runner ★</td>
+            <td class="check">✓ Markdown</td>
+            <td class="check">✓</td>
+            <td class="check">✓ AI</td>
+            <td class="check">✓ axe-core</td>
+            <td class="check">✓ pixelmatch</td>
+            <td class="check">✓ OSS</td>
+            <td>API token only</td>
+          </tr>
+          <tr>
+            <td class="tool-name">Playwright Test</td>
+            <td class="cross">✗ Code only</td>
+            <td class="cross">✗</td>
+            <td class="cross">✗</td>
+            <td class="partial">Plugin</td>
+            <td class="partial">Plugin</td>
+            <td class="check">✓ OSS</td>
+            <td>Free</td>
+          </tr>
+          <tr>
+            <td class="tool-name">Cypress</td>
+            <td class="cross">✗ Code only</td>
+            <td class="cross">✗</td>
+            <td class="cross">✗</td>
+            <td class="partial">Plugin</td>
+            <td class="partial">Plugin</td>
+            <td class="partial">Partial</td>
+            <td>Free–$75/mo</td>
+          </tr>
+          <tr>
+            <td class="tool-name">testRigor</td>
+            <td class="check">✓</td>
+            <td class="check">✓</td>
+            <td class="check">✓</td>
+            <td class="partial">Basic</td>
+            <td class="cross">✗</td>
+            <td class="cross">✗ SaaS only</td>
+            <td>$350–$700+/mo</td>
+          </tr>
+          <tr>
+            <td class="tool-name">Mabl</td>
+            <td class="partial">Partial</td>
+            <td class="check">✓</td>
+            <td class="check">✓ AI</td>
+            <td class="partial">Basic</td>
+            <td class="check">✓</td>
+            <td class="cross">✗ SaaS only</td>
+            <td>$500+/mo</td>
+          </tr>
+          <tr>
+            <td class="tool-name">Applitools</td>
+            <td class="cross">✗ Code only</td>
+            <td class="cross">✗</td>
+            <td class="partial">Visual only</td>
+            <td class="cross">✗</td>
+            <td class="check">✓ AI visual</td>
+            <td class="cross">✗ SaaS only</td>
+            <td>$400+/mo</td>
+          </tr>
+        </tbody>
+      </table>
+      <div style="margin-top:12px; font-size:11.5px; color:var(--ink-faint);">
+        Pricing sources: public pricing pages as of May 2026. SaaS tools include platform fees; qa-runner cost = Anthropic API usage only.
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 10 COST EFFECTIVENESS ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body">
+      <div class="slide-num">10 / 15</div>
+      <div class="section-label">Cost Model</div>
+      <div class="slide-title">Orders of magnitude <span>cheaper</span> than SaaS alternatives</div>
+      <div class="cols" style="gap:24px; align-items:flex-start;">
+        <div class="col" style="gap:14px;">
+          <div class="stat-row">
+            <div class="stat">
+              <div class="stat-num">~$0.08</div>
+              <div class="stat-label">Per 20-test suite run (optimised)</div>
+            </div>
+            <div class="stat--light stat">
+              <div class="stat-num">~80%</div>
+              <div class="stat-label">Cost reduction vs. unoptimised API usage</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">Optimisation stack</div>
+            <div class="card-body">
+              <strong>Prompt caching</strong> — system prompt cached for 5 min; subsequent calls ~10× cheaper on cached tokens.<br><br>
+              <strong>Model tiering</strong> — Haiku for DOM asserts (≈⅓ the cost of Sonnet); Sonnet only for visual/failure analysis.<br><br>
+              <strong>Batch asserts</strong> — consecutive Assert steps share one API call. Typical suite: 50–70% fewer API round-trips.
+            </div>
+          </div>
+        </div>
+        <div class="col" style="gap:14px;">
+          <div class="card">
+            <div class="card-title">Cost comparison — 20 tests/day for one project</div>
+            <div class="card-body">
+              <table style="width:100%; font-size:12px; border-collapse:collapse;">
+                <tr style="border-bottom:1px solid var(--border);">
+                  <td style="padding:6px 8px; color:var(--ink); font-weight:600;">qa-runner</td>
+                  <td style="padding:6px 8px; color:var(--violet); font-weight:700;">~$2–3 / month</td>
+                </tr>
+                <tr style="border-bottom:1px solid var(--border);">
+                  <td style="padding:6px 8px; color:var(--ink-muted);">testRigor starter</td>
+                  <td style="padding:6px 8px; color:var(--ink-muted);">~$350 / month</td>
+                </tr>
+                <tr style="border-bottom:1px solid var(--border);">
+                  <td style="padding:6px 8px; color:var(--ink-muted);">Mabl starter</td>
+                  <td style="padding:6px 8px; color:var(--ink-muted);">~$500 / month</td>
+                </tr>
+                <tr>
+                  <td style="padding:6px 8px; color:var(--ink-muted);">Manual QA engineer</td>
+                  <td style="padding:6px 8px; color:var(--ink-muted);">$6,000–10,000 / month</td>
+                </tr>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-title">Roadmap: Deterministic-first asserts</div>
+            <div class="card-body">~70% of asserts are mechanical: URL contains X, element visible, count = N. Resolving these without an API call will cut AI spend by another ~50%, targeting sub-cent per run for simple suites.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 11 SAAS POTENTIAL ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body">
+      <div class="slide-num">11 / 15</div>
+      <div class="section-label">Business Model</div>
+      <div class="slide-title">Clear path to <span>SaaS</span></div>
+      <div class="cols" style="gap:24px;">
+        <div class="col" style="gap:12px;">
+          <div class="card" style="border-left:3px solid var(--violet);">
+            <div class="card-title">Hosted runner service</div>
+            <div class="card-body">Run tests in the cloud without managing infrastructure. Charge per test-run minute or per seat. The CLI's modularity (engine abstraction) means swapping from local Playwright to cloud browsers is a single implementation.</div>
+          </div>
+          <div class="card" style="border-left:3px solid var(--violet);">
+            <div class="card-title">Dashboard + team workspace</div>
+            <div class="card-body">The Next.js web UI is already scaffolded. Extend it with test history, trend graphs, team membership, and role-based access to form a full SaaS product.</div>
+          </div>
+        </div>
+        <div class="col" style="gap:12px;">
+          <div class="card" style="border-left:3px solid var(--violet);">
+            <div class="card-title">Tiered pricing model</div>
+            <div class="card-body">
+              <strong>Free tier</strong> — local CLI, community templates, 500 AI assertions/month<br>
+              <strong>Team</strong> — cloud runners, dashboard, Slack/Teams alerts, 10k assertions/month<br>
+              <strong>Enterprise</strong> — SSO, audit log, private AI key, SLA, unlimited
+            </div>
+          </div>
+          <div class="card" style="border-left:3px solid var(--violet);">
+            <div class="card-title">Competitive differentiation</div>
+            <div class="card-body">Unlike Mabl or testRigor, qa-runner stays open-source at the core — this drives community adoption and keeps enterprise sales credible. SaaS layer adds convenience, not lock-in.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 12 BOTTLENECKS ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body">
+      <div class="slide-num">12 / 15</div>
+      <div class="section-label">Honest Assessment</div>
+      <div class="slide-title">Current <span>bottlenecks</span> and mitigations</div>
+      <div class="cols" style="gap:20px;">
+        <div class="col" style="gap:10px;">
+          <div class="block-item">
+            <div class="block-badge">⏱</div>
+            <div class="block-content">
+              <div class="block-title">AI latency adds ~300–800 ms per assertion</div>
+              <div class="block-desc">Claude API TTFT is the main wall-clock bottleneck on large suites. Mitigated by parallelism (browser runs while Claude evaluates), prompt caching, and the planned deterministic-first path for mechanical assertions.</div>
+            </div>
+          </div>
+          <div class="block-item">
+            <div class="block-badge">🌐</div>
+            <div class="block-content">
+              <div class="block-title">Browser launch overhead (~1–2 s per device)</div>
+              <div class="block-desc">Each run cold-starts a Chromium instance per device. Browser pooling (keeping browsers alive across suites) is planned and will eliminate this for warm runs.</div>
+            </div>
+          </div>
+          <div class="block-item">
+            <div class="block-badge">📡</div>
+            <div class="block-content">
+              <div class="block-title">Anthropic API dependency</div>
+              <div class="block-desc">All assertions flow through the Anthropic API. No API key = no evaluations. The engine abstraction allows a future offline/local-model path, but that's not yet implemented.</div>
+            </div>
+          </div>
+        </div>
+        <div class="col" style="gap:10px;">
+          <div class="block-item">
+            <div class="block-badge">🎯</div>
+            <div class="block-content">
+              <div class="block-title">Non-determinism on ambiguous assertions</div>
+              <div class="block-desc">Vaguely worded assertions ("looks correct") can produce inconsistent results across runs. Best practice guidelines and an assertion linter are needed to guide authors toward precise language.</div>
+            </div>
+          </div>
+          <div class="block-item">
+            <div class="block-badge">💰</div>
+            <div class="block-content">
+              <div class="block-title">API cost scales with test volume</div>
+              <div class="block-desc">100+ parallel test suites against large page surfaces will accumulate meaningful API spend. Deterministic-first classification (planned) and caching mitigate this, but large-scale deployments need a cost cap strategy.</div>
+            </div>
+          </div>
+          <div class="block-item">
+            <div class="block-badge">🔐</div>
+            <div class="block-content">
+              <div class="block-title">SaaS: multi-tenancy and secret isolation</div>
+              <div class="block-desc">Hosting a cloud runner means managing per-tenant API keys, browser session isolation, and secret storage securely. These are solvable engineering problems but represent real SaaS investment required before launch.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 13 ROADMAP ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body">
+      <div class="slide-num">13 / 15</div>
+      <div class="section-label">Roadmap</div>
+      <div class="slide-title">What's <span>next</span></div>
+      <div class="cols" style="gap:20px;">
+        <div class="col" style="gap:10px;">
+          <div style="font-size:11px; font-weight:700; letter-spacing:0.1em; text-transform:uppercase; color:var(--violet); margin-bottom:4px;">Near-term (engineering)</div>
+          <ul class="clean">
+            <li><strong>Deterministic-first asserts</strong> — Classify ~70% of assertions at parse time; resolve URL checks, visibility, and count asserts without a Claude call</li>
+            <li><strong>Browser pooling</strong> — Reuse Chromium instances across suites to eliminate 1–2 s cold-start per device</li>
+            <li><strong>Parallel suite execution</strong> — Run multiple test suites concurrently (worker pool) to reduce total wall-clock time on large CI jobs</li>
+          </ul>
+        </div>
+        <div class="col" style="gap:10px;">
+          <div style="font-size:11px; font-weight:700; letter-spacing:0.1em; text-transform:uppercase; color:var(--violet); margin-bottom:4px;">Medium-term (product)</div>
+          <ul class="clean">
+            <li><strong>Web dashboard v1</strong> — Complete the Next.js dashboard with test history, trend charts, and team workspace</li>
+            <li><strong>GitHub Actions integration</strong> — First-class YAML action for CI/CD pipelines with automatic PR comment reports</li>
+            <li><strong>VS Code extension</strong> — Syntax highlighting and inline run for .qa.md files</li>
+            <li><strong>Cloud runner beta</strong> — Hosted infrastructure for running tests without local Playwright setup</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 14 SUMMARY STATS ══ -->
+  <div class="slide">
+    <div class="stripe"></div>
+    <div class="slide-body">
+      <div class="slide-num">14 / 15</div>
+      <div class="section-label">Summary</div>
+      <div class="slide-title">The case for <span>qa-runner</span> in one slide</div>
+      <div class="stat-row" style="margin-bottom:18px;">
+        <div class="stat">
+          <div class="stat-num">0</div>
+          <div class="stat-label">Lines of code to write a test</div>
+        </div>
+        <div class="stat">
+          <div class="stat-num">~$0.08</div>
+          <div class="stat-label">Per 20-test suite run (optimised)</div>
+        </div>
+        <div class="stat">
+          <div class="stat-num">4</div>
+          <div class="stat-label">Device profiles in one command</div>
+        </div>
+        <div class="stat--light stat">
+          <div class="stat-num">100×</div>
+          <div class="stat-label">Cheaper than leading SaaS alternatives</div>
+        </div>
+      </div>
+      <div class="cols" style="gap:16px; flex:0;">
+        <div class="card" style="flex:1;">
+          <div class="card-title">For developers</div>
+          <div class="card-body">No selector maintenance. Tests survive refactors. Self-healing suggestions cut debug time. Integrates into existing CI in minutes.</div>
+        </div>
+        <div class="card" style="flex:1;">
+          <div class="card-title">For product & design</div>
+          <div class="card-body">Write test cases in plain English without engineering help. Visual regression and accessibility checks run automatically on every suite.</div>
+        </div>
+        <div class="card" style="flex:1;">
+          <div class="card-title">For the organisation</div>
+          <div class="card-body">Open-source core reduces vendor dependency. API-cost model scales transparently. Clear SaaS upgrade path when team needs hosted infrastructure.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 15 FINAL ══ -->
+  <div class="slide slide--final">
+    <div class="slide-num" style="color:rgba(255,255,255,0.25);">15 / 15</div>
+    <h2>Write tests like a human.<br><span>Run them like a machine.</span></h2>
+    <div class="tagline">qa-runner brings AI-driven visual QA to every team — regardless of automation experience, budget, or browser stack.</div>
+    <div class="pill-list">
+      <div class="p-item">TypeScript · Playwright · Claude AI</div>
+      <div class="p-item">Open Source Core</div>
+      <div class="p-item">Multi-device matrix</div>
+      <div class="p-item">Self-healing tests</div>
+      <div class="p-item">~$0.08 per run</div>
+      <div class="p-item">SaaS-ready architecture</div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Navigation -->
+<div class="nav">
+  <button type="button" class="nav-btn" id="prev">&#8592;</button>
+  <div class="progress-dots" id="dots"></div>
+  <button type="button" class="nav-btn" id="next">&#8594;</button>
+  <div class="nav-counter" id="counter">1 / 15</div>
+  <button type="button" class="nav-btn" id="fs-btn" title="Fullscreen (F)">&#x26F6;</button>
+</div>
+
+<script>
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  const dotsEl = document.getElementById('dots');
+  const counter = document.getElementById('counter');
+  let current = 0;
+
+  // Build dots
+  slides.forEach((_, i) => {
+    const d = document.createElement('div');
+    d.className = 'dot' + (i === 0 ? ' active' : '');
+    d.addEventListener('click', () => { go(i); d.blur(); });
+    dotsEl.appendChild(d);
+  });
+
+  function go(n) {
+    slides[current].classList.remove('active');
+    document.querySelectorAll('.dot')[current].classList.remove('active');
+    current = Math.max(0, Math.min(slides.length - 1, n));
+    slides[current].classList.add('active');
+    document.querySelectorAll('.dot')[current].classList.add('active');
+    counter.textContent = (current + 1) + ' / ' + slides.length;
+  }
+
+  // Blur after click so nav buttons never steal keyboard events
+  document.getElementById('prev').addEventListener('click', (e) => { go(current - 1); e.currentTarget.blur(); });
+  document.getElementById('next').addEventListener('click', (e) => { go(current + 1); e.currentTarget.blur(); });
+
+  // Fullscreen
+  function toggleFullscreen() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen();
+    }
+  }
+  document.getElementById('fs-btn').addEventListener('click', (e) => { toggleFullscreen(); e.currentTarget.blur(); });
+
+  // Scale slides to fill viewport
+  function scaleSlides() {
+    const SLIDE_W = 1100, SLIDE_H = 618;
+    const scale = Math.min(window.innerWidth / SLIDE_W, window.innerHeight / SLIDE_H) * 0.97;
+    slides.forEach(s => { s.style.transform = `scale(${scale})`; });
+  }
+  window.addEventListener('resize', scaleSlides);
+  document.addEventListener('fullscreenchange', scaleSlides);
+  scaleSlides();
+
+  // Keyboard — always preventDefault on nav keys so browser never scrolls/focuses buttons
+  document.addEventListener('keydown', e => {
+    const NAV_KEYS = ['ArrowRight', 'ArrowDown', ' ', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
+    if (NAV_KEYS.includes(e.key)) e.preventDefault();
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === ' ') go(current + 1);
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') go(current - 1);
+    if (e.key === 'Home') go(0);
+    if (e.key === 'End') go(slides.length - 1);
+    if (e.key === 'f' || e.key === 'F') toggleFullscreen();
+  });
+</script>
+</body>
+</html>

@@ -1,5 +1,11 @@
 import type { IBrowserEngine } from './interface.js';
-import type { DeviceProfile, NetworkProfile, A11yIssue, UISnapshot } from '../types.js';
+import type {
+  DeviceProfile,
+  NetworkProfile,
+  A11yIssue,
+  UISnapshot,
+  PageSnapshot,
+} from '../types.js';
 
 const NOT_LAUNCHED =
   'ChromeEngine requires the Claude Code native Chrome integration. Run: claude --chrome qa-runner --engine=chrome <tests.qa.md>';
@@ -72,6 +78,10 @@ export class ChromeEngine implements IBrowserEngine {
 
   getAriaSnapshot(): Promise<UISnapshot> {
     return Promise.reject(new Error('ChromeEngine.getAriaSnapshot: engine not launched'));
+  }
+
+  getPageSnapshot(): Promise<PageSnapshot> {
+    return Promise.reject(new Error('ChromeEngine.getPageSnapshot: engine not launched'));
   }
 
   runA11yCheck(): Promise<A11yIssue[]> {

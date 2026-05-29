@@ -36,6 +36,34 @@ interface TestState {
 
 interface RecStep { id: string; text: string }
 
+const TESTING_JOKES: { q: string; a: string }[] = [
+  { q: 'Why do testers hate the dark?', a: 'They keep finding bugs in it.' },
+  { q: 'A QA engineer walks into a bar.', a: 'Orders 0 beers. 1 beer. -1 beers. 999999 beers. null beers. "asdfjkl". First real customer walks in. Bar bursts into flames.' },
+  { q: '"It works on my machine."', a: 'Ship the machine.' },
+  { q: '99 bugs in the code…', a: 'Take one down, patch it around. 127 bugs in the code.' },
+  { q: 'How many QA engineers does it take to change a light bulb?', a: 'None. They file a ticket: "Darkness detected in production. Expected: light."' },
+  { q: 'Writing tests is like flossing:', a: "nobody wants to, but you'll definitely regret skipping it." },
+  { q: 'Why do QA engineers make great detectives?', a: 'They always check the edge cases.' },
+  { q: 'Testing shows the presence, not the absence of bugs.', a: '— Dijkstra (but at least we caught something)' },
+];
+
+const BROWSER_LOADING_MESSAGES = [
+  'Starting Playwright…',
+  'Launching Chromium…',
+  'Opening browser window…',
+  'Navigating to your URL…',
+  'Waiting for first screenshot…',
+];
+
+const RUN_LOADING_MESSAGES = [
+  'Starting browser engine…',
+  'Launching Playwright…',
+  'Spinning up Chromium…',
+  'Preparing test environment…',
+  'Loading your test files…',
+  'Almost ready…',
+];
+
 const TYPE_COLORS: Record<string, string> = {
   navigate: 'bg-sky-900/60 text-sky-300 border-sky-700/50',
   click:    'bg-violet-900/60 text-accent border-violet-700/50',
@@ -88,6 +116,19 @@ export default function RunPage() {
   const [healAutoSave, setHealAutoSave] = useState(true);
   const [liveScreenshotUrl, setLiveScreenshotUrl] = useState<string | null>(null);
   const [healSavedToast, setHealSavedToast] = useState<string | null>(null);
+
+  // ── delight state ─────────────────────────────────────────────────────────
+  const [jokeIdx, setJokeIdx] = useState(() => Math.floor(Math.random() * TESTING_JOKES.length));
+  const [browserLoadingMsgIdx, setBrowserLoadingMsgIdx] = useState(0);
+  const [runLoadingMsgIdx, setRunLoadingMsgIdx] = useState(0);
+  const [runLoadingJokeIdx, setRunLoadingJokeIdx] = useState(() => Math.floor(Math.random() * TESTING_JOKES.length));
+
+  // ── layout state ──────────────────────────────────────────────────────────
+  const [configCollapsed, setConfigCollapsed] = useState(false);
+  const [recorderCollapsed, setRecorderCollapsed] = useState(false);
+  const [consoleOpen, setConsoleOpen] = useState(true);
+  const [browserPx, setBrowserPx] = useState(420);
+  const browserPxRef = useRef(420);
 
   // refs
   const esRef = useRef<EventSource | null>(null);
@@ -159,6 +200,39 @@ export default function RunPage() {
       }
     };
   }, [recStatus, recSessionId]);
+
+  // cycle jokes in empty state
+  useEffect(() => {
+    const id = setInterval(() => {
+      setJokeIdx(i => (i + 1) % TESTING_JOKES.length);
+    }, 9000);
+    return () => clearInterval(id);
+  }, []);
+
+  // cycle browser loading messages while waiting for first screenshot
+  useEffect(() => {
+    if (recStatus !== 'recording' || recScreenshotUrl) {
+      setBrowserLoadingMsgIdx(0);
+      return;
+    }
+    const id = setInterval(() => {
+      setBrowserLoadingMsgIdx(i => (i + 1) % BROWSER_LOADING_MESSAGES.length);
+    }, 1800);
+    return () => clearInterval(id);
+  }, [recStatus, recScreenshotUrl]);
+
+  // cycle messages while browser engine is starting (run clicked, no tests yet)
+  useEffect(() => {
+    if (runStatus !== 'running' || tests.size > 0) {
+      setRunLoadingMsgIdx(0);
+      return;
+    }
+    setRunLoadingJokeIdx(Math.floor(Math.random() * TESTING_JOKES.length));
+    const id = setInterval(() => {
+      setRunLoadingMsgIdx(i => (i + 1) % RUN_LOADING_MESSAGES.length);
+    }, 1800);
+    return () => clearInterval(id);
+  }, [runStatus, tests.size]);
 
   // flaky test detection
   const flakyTests = useMemo(() => {
@@ -667,6 +741,24 @@ export default function RunPage() {
     });
   }
 
+  // ── browser panel drag-resize ──────────────────────────────────────────────
+  function handleDividerMouseDown(e: React.MouseEvent) {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = browserPxRef.current;
+    function onMouseMove(ev: globalThis.MouseEvent) {
+      const next = Math.max(280, Math.min(900, startWidth + ev.clientX - startX));
+      browserPxRef.current = next;
+      setBrowserPx(next);
+    }
+    function onMouseUp() {
+      document.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('mouseup', onMouseUp);
+    }
+    document.addEventListener('mousemove', onMouseMove);
+    document.addEventListener('mouseup', onMouseUp);
+  }
+
   // ── derived ────────────────────────────────────────────────────────────────
   const { passed: passedCount, failed: failedCount, skipped: skippedCount, total: totalCount } = totals;
   const testEntries = Array.from(tests.entries());
@@ -689,63 +781,87 @@ export default function RunPage() {
           status={runStatus}
           watchMode={watchMode}
           onWatchToggle={setWatchMode}
+          collapsed={configCollapsed}
+          onCollapse={() => setConfigCollapsed(v => !v)}
         />
 
-        {/* Inline recorder */}
-        <div className="bg-surface border border-border rounded-xl p-4 space-y-3 shadow-subtle">
-          <div className="flex items-center justify-between">
+        {/* Recorder — collapsible */}
+        <div className="bg-surface border border-border rounded-xl overflow-hidden shadow-subtle">
+          <button
+            onClick={() => setRecorderCollapsed(v => !v)}
+            className="w-full flex items-center justify-between px-4 py-3 hover:bg-surface-2/40 transition-colors"
+          >
             <span className="text-xs font-serif font-semibold text-fg tracking-tight">Recorder</span>
-            {recStatus === 'recording' && (
-              <span className="flex items-center gap-1.5 text-xs text-danger">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-ping" />
-                {recSteps.length} steps
+            <span className="flex items-center gap-2">
+              {recStatus === 'recording' && (
+                <span className="flex items-center gap-1.5 text-xs text-danger">
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-ping" />
+                  {recSteps.length} steps
+                </span>
+              )}
+              <span
+                className={`text-fg-subtle text-[10px] transition-transform duration-200 ease-out ${
+                  recorderCollapsed ? '-rotate-90' : ''
+                }`}
+              >
+                ▾
               </span>
-            )}
-          </div>
-          <input
-            type="url"
-            className="w-full bg-surface-2 border border-border-strong text-fg text-sm rounded px-3 py-2 focus:outline-none focus:border-accent font-mono"
-            value={recUrl}
-            onChange={e => setRecUrl(e.target.value)}
-            placeholder="http://localhost:3001"
-            disabled={recStatus === 'recording'}
-          />
-          <label className="flex items-center gap-2.5 cursor-pointer">
-            <input type="checkbox" className="w-3.5 h-3.5 rounded accent-violet-500"
-              checked={recDisableCors} onChange={e => setRecDisableCors(e.target.checked)}
-              disabled={recStatus === 'recording'} />
-            <span className="text-sm text-fg-muted">Disable CORS</span>
-          </label>
-          {recStatus === 'idle' && (
-            <button onClick={handleRecordStart}
-              className="w-full py-2 rounded-lg border border-border-strong hover:border-accent text-fg-muted hover:text-accent text-sm font-medium transition-colors">
-              ⏺ Start Recording
-            </button>
-          )}
-          {recStatus === 'recording' && (
-            <button onClick={handleRecordStop}
-              className="w-full py-2 rounded-lg bg-danger-soft hover:bg-red-900/50 border border-red-800 text-danger text-sm font-medium transition-colors">
-              ■ Stop Recording
-            </button>
-          )}
-          {recStatus === 'done' && (
-            <div className="space-y-2">
-              {recSaveError && <p className="text-danger text-xs break-words">{recSaveError}</p>}
-              <input type="text"
-                className="w-full bg-surface-2 border border-border-strong text-fg text-sm rounded px-3 py-2 focus:outline-none focus:border-accent font-mono"
-                value={recSavePath} onChange={e => { setRecSavePath(e.target.value); setRecSaved(false); }} placeholder="recorded.qa.md" />
-              <div className="flex gap-2">
-                <button onClick={handleRecordSave}
-                  className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-colors ${recSaved ? 'bg-success-soft border border-green-800 text-success' : 'bg-accent hover:bg-accent-hover text-white'}`}>
-                  {recSaved ? '✓ Saved' : 'Save'}
-                </button>
-                <button onClick={() => { setRecStatus('idle'); setRecSteps([]); recStepsRef.current = []; setRecContent(null); setRecSaved(false); setRecSaveError(null); setRecScreenshotUrl(null); recSessionIdRef.current = null; }}
-                  className="px-3 py-2 rounded-lg border border-border-strong hover:border-border-strong text-fg-subtle hover:text-fg-muted text-sm transition-colors" title="Record again">
-                  ↺
-                </button>
+            </span>
+          </button>
+          <div
+            className={`grid transition-[grid-template-rows] duration-200 ease-out ${
+              recorderCollapsed ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'
+            }`}
+          >
+            <div className="overflow-hidden min-h-0">
+              <div className="px-4 pb-4 pt-1 space-y-3 border-t border-border/50">
+                <input
+                  type="url"
+                  className="w-full bg-surface-2 border border-border-strong text-fg text-sm rounded px-3 py-2 focus:outline-none focus:border-accent font-mono"
+                  value={recUrl}
+                  onChange={e => setRecUrl(e.target.value)}
+                  placeholder="http://localhost:3001"
+                  disabled={recStatus === 'recording'}
+                />
+                <label className="flex items-center gap-2.5 cursor-pointer">
+                  <input type="checkbox" className="w-3.5 h-3.5 rounded accent-violet-500"
+                    checked={recDisableCors} onChange={e => setRecDisableCors(e.target.checked)}
+                    disabled={recStatus === 'recording'} />
+                  <span className="text-sm text-fg-muted">Disable CORS</span>
+                </label>
+                {recStatus === 'idle' && (
+                  <button onClick={handleRecordStart}
+                    className="w-full py-2 rounded-lg border border-border-strong hover:border-accent text-fg-muted hover:text-accent text-sm font-medium transition-colors">
+                    ⏺ Start Recording
+                  </button>
+                )}
+                {recStatus === 'recording' && (
+                  <button onClick={handleRecordStop}
+                    className="w-full py-2 rounded-lg bg-danger-soft hover:bg-red-900/50 border border-red-800 text-danger text-sm font-medium transition-colors">
+                    ■ Stop Recording
+                  </button>
+                )}
+                {recStatus === 'done' && (
+                  <div className="space-y-2">
+                    {recSaveError && <p className="text-danger text-xs break-words">{recSaveError}</p>}
+                    <input type="text"
+                      className="w-full bg-surface-2 border border-border-strong text-fg text-sm rounded px-3 py-2 focus:outline-none focus:border-accent font-mono"
+                      value={recSavePath} onChange={e => { setRecSavePath(e.target.value); setRecSaved(false); }} placeholder="recorded.qa.md" />
+                    <div className="flex gap-2">
+                      <button onClick={handleRecordSave}
+                        className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-colors ${recSaved ? 'bg-success-soft border border-green-800 text-success' : 'bg-accent hover:bg-accent-hover text-white'}`}>
+                        {recSaved ? '✓ Saved' : 'Save'}
+                      </button>
+                      <button onClick={() => { setRecStatus('idle'); setRecSteps([]); recStepsRef.current = []; setRecContent(null); setRecSaved(false); setRecSaveError(null); setRecScreenshotUrl(null); recSessionIdRef.current = null; }}
+                        className="px-3 py-2 rounded-lg border border-border-strong hover:border-border-strong text-fg-subtle hover:text-fg-muted text-sm transition-colors" title="Record again">
+                        ↺
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
-          )}
+          </div>
         </div>
 
         {/* Progress */}
@@ -813,302 +929,381 @@ export default function RunPage() {
       </div>
 
       {/* ── Right panel ── */}
-      <div className="flex-1 flex flex-col overflow-hidden min-h-0 gap-0">
-        {/* Upper: test cards / recorder / live preview */}
-        <div className="flex-1 overflow-y-auto min-h-0 pb-3 pr-1">
-          {/* Heal approval modal overlay */}
-          {healProposal && (
-            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-8 animate-fade-in">
-              <div className="bg-surface border border-border rounded-2xl shadow-pop max-w-lg w-full p-0 overflow-hidden" onClick={e => e.stopPropagation()}>
-                <div className="px-6 py-5 border-b border-border bg-amber-950/20">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-amber-900/40 border border-amber-700/50 flex items-center justify-center text-lg">
-                      <span className="text-amber-400">⚡</span>
-                    </div>
-                    <div>
-                      <h3 className="text-fg font-serif font-semibold text-base tracking-tight">Self-Heal Permission Required</h3>
-                      <p className="text-fg-subtle text-xs mt-0.5">A fix has been identified for <span className="text-fg-muted font-mono">{healProposal.testName}</span></p>
-                    </div>
-                  </div>
-                </div>
-                <div className="px-6 py-5 space-y-4">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="rounded-lg bg-red-950/40 border border-red-800/40 p-3">
-                      <div className="text-danger text-[10px] mb-2 font-semibold uppercase tracking-wider">Original (failed)</div>
-                      <code className="text-danger text-xs font-mono leading-relaxed break-words">{healProposal.original}</code>
-                    </div>
-                    <div className="rounded-lg bg-green-950/40 border border-green-800/40 p-3">
-                      <div className="text-success text-[10px] mb-2 font-semibold uppercase tracking-wider">Proposed fix</div>
-                      <code className="text-success text-xs font-mono leading-relaxed break-words">{healProposal.healed}</code>
-                    </div>
-                  </div>
-                  <p className="text-fg-muted text-xs leading-relaxed">{healProposal.explanation}</p>
-                </div>
-                <div className="px-6 py-4 border-t border-border flex items-center gap-3 bg-surface-2/30">
-                  <label className="flex items-center gap-2 cursor-pointer flex-1 group">
-                    <input
-                      type="checkbox"
-                      className="w-3.5 h-3.5 rounded accent-green-500"
-                      checked={healAutoSave}
-                      onChange={(e) => setHealAutoSave(e.target.checked)}
-                    />
-                    <span className="text-xs text-fg-muted group-hover:text-fg transition-colors">Save to file if successful</span>
-                  </label>
-                  <button
-                    onClick={() => void handleHealProposalResponse('deny')}
-                    disabled={healResponding}
-                    className="px-4 py-2 rounded-lg border border-border-strong text-fg-muted text-sm font-medium hover:bg-surface-2 transition-colors disabled:opacity-50"
-                  >
-                    Deny
-                  </button>
-                  <button
-                    onClick={() => void handleHealProposalResponse('approve')}
-                    disabled={healResponding}
-                    className="px-5 py-2 rounded-lg bg-green-700 hover:bg-green-600 text-white text-sm font-semibold transition-colors disabled:opacity-50 flex items-center gap-2"
-                  >
-                    {healResponding ? (
-                      <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    ) : (
-                      <span>⚡</span>
-                    )}
-                    Approve Heal
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+      <div className="flex-1 flex flex-col overflow-hidden min-h-0">
 
-          {showRecorder ? (
-            /* Recorder panel: browser preview + steps side by side */
-            <div className="flex gap-3 h-full">
-              {/* Live browser screenshot */}
-              <div className="flex-1 bg-surface border border-border rounded-lg overflow-hidden flex flex-col min-w-0">
-                <div className="shrink-0 px-3 py-2 border-b border-border flex items-center gap-2">
-                  <span className="text-xs text-fg-subtle font-medium">Browser</span>
-                  {recStatus === 'recording' && <span className="text-xs text-fg-subtle">— click to record · click input then type</span>}
-                </div>
-                <div className="flex-1 overflow-auto flex items-start justify-center bg-black/30">
-                  {!recScreenshotUrl ? (
-                    <div className="flex items-center justify-center w-full h-full text-fg-subtle text-xs font-mono">
-                      {recStatus === 'recording' ? 'Starting browser…' : 'No preview'}
-                    </div>
-                  ) : (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      ref={recImgRef}
-                      src={recScreenshotUrl}
-                      alt="Browser"
-                      tabIndex={recStatus === 'recording' ? 0 : -1}
-                      className={`max-w-full object-contain select-none outline-none ${recStatus === 'recording' ? 'cursor-pointer focus:ring-2 focus:ring-accent' : 'cursor-default'}`}
-                      onClick={e => void handleRecImgClick(e)}
-                      onKeyDown={handleRecKeyDown}
-                      onPaste={handleRecPaste}
-                      draggable={false}
-                    />
-                  )}
-                </div>
-              </div>
+        {/* Main content row: sticky browser + scrollable content */}
+        <div className="flex-1 flex overflow-hidden min-h-0">
 
-              {/* Steps + generated content */}
-              <div className="w-72 shrink-0 bg-surface border border-border rounded-lg flex flex-col overflow-hidden">
-                <div className="shrink-0 px-4 py-3 border-b border-border flex items-center justify-between">
-                  <span className="text-sm font-medium text-fg-muted">Recorded steps</span>
-                  <span className="text-xs text-fg-subtle">{recSteps.length}</span>
-                </div>
-                <div className="flex-1 overflow-y-auto log-scroll">
-                  {recSteps.length === 0 ? (
-                    <div className="p-6 text-center text-fg-subtle text-xs font-mono">
-                      Click in the browser to capture steps…
-                    </div>
-                  ) : (
-                    <div className="p-3 space-y-0.5">
-                      {recSteps.map((step, i) => (
-                        <div key={step.id}>
-                          <div
-                            draggable
-                            onDragStart={() => handleDragStart(i)}
-                            onDragOver={e => handleDragOver(e, i)}
-                            onDrop={handleDrop}
-                            className={`flex items-center gap-2 group rounded px-2 py-1.5 ${dragIdx === i ? 'bg-violet-900/30' : 'hover:bg-surface-2/60'}`}
-                          >
-                            <span className="text-fg-subtle cursor-grab active:cursor-grabbing text-sm select-none">⠿</span>
-                            <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded border font-semibold uppercase tracking-wide ${TYPE_COLORS[recStepType(step.text)]}`}>
-                              {recStepType(step.text)}
-                            </span>
-                            <input
-                              className="flex-1 bg-transparent font-mono text-xs text-fg-muted focus:outline-none focus:bg-surface-2 rounded px-1 py-0.5 min-w-0"
-                              value={step.text}
-                              onChange={e => setRecSteps(steps => steps.map((s, j) => j === i ? { ...s, text: e.target.value } : s))}
-                            />
-                            <button
-                              onClick={() => setRecSteps(steps => steps.filter((_, j) => j !== i))}
-                              className="opacity-0 group-hover:opacity-100 text-fg-subtle hover:text-danger transition-all text-xs px-1 shrink-0"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                          <div className="flex justify-center opacity-0 hover:opacity-100 transition-opacity h-3 group/add relative">
-                            <button
-                              onClick={() => insertAssertAt(i)}
-                              className="absolute -translate-y-1/2 top-1/2 text-[10px] text-fg-subtle hover:text-success bg-surface border border-border-strong hover:border-success/50 px-2 py-0.5 rounded transition-colors"
-                            >
-                              + assert
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Editable generated content */}
-                {recContent !== null && (
-                  <div className="shrink-0 border-t border-border flex flex-col">
-                    <div className="px-3 py-2 flex items-center gap-1.5">
-                      <span className="text-xs text-fg-subtle font-medium">Generated .qa.md</span>
-                      <span className="text-xs text-fg-subtle">· editable</span>
-                      <button
-                        onClick={() => setRecContent(buildRecContent(recStepsRef.current))}
-                        className="ml-auto text-[10px] text-fg-subtle hover:text-accent transition-colors"
-                        title="Regenerate from current step list"
-                      >
-                        ↻ sync
-                      </button>
-                    </div>
-                    <textarea
-                      className="w-full px-3 pb-2 font-mono text-xs text-fg-muted bg-transparent resize-none focus:outline-none max-h-40 overflow-y-auto"
-                      rows={7}
-                      value={recContent}
-                      onChange={e => { setRecContent(e.target.value); setRecSaved(false); }}
-                      spellCheck={false}
-                    />
-                    <div className="px-3 pb-2">
-                      <button
-                        onClick={handleRecCopy}
-                        className={`w-full py-1 rounded text-xs font-medium transition-colors ${
-                          recCopied
-                            ? 'bg-green-800/60 text-success'
-                            : 'bg-surface-2 hover:bg-surface-3 text-fg-muted border border-border-strong'
-                        }`}
-                      >
-                        {recCopied ? '✓ Copied' : '⎘ Copy — paste into qa.md'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          ) : (
+          {/* Browser column — sticky, never scrolls, only shown when screenshot available */}
+          {liveScreenshotUrl && !showRecorder && (
             <>
-              {/* Filter tabs + AI generate button */}
-              {(testEntries.length > 0 || runStatus !== 'idle') && (
-                <div className="flex items-center justify-between mb-3 sticky top-0 bg-app py-1 z-10">
-                  <FilterTabs
-                    filter={filterStatus}
-                    counts={{ total: totalCount, passed: passedCount, failed: failedCount, skipped: skippedCount }}
-                    onChange={setFilterStatus}
-                  />
-                  <button
-                    onClick={() => setShowAIGen(true)}
-                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium text-accent hover:text-accent border border-accent/50 hover:border-accent bg-violet-950/20 hover:bg-violet-950/40 transition-colors"
-                  >
-                    ✨ Generate Test
-                  </button>
-                </div>
-              )}
-
-              {/* Empty state */}
-              {testEntries.length === 0 && runStatus === 'idle' && (
-                <div className="flex flex-col items-center justify-center h-full text-fg-subtle gap-5 animate-fade-in">
-                  <div className="text-6xl opacity-20">▶</div>
-                  <p className="text-base font-serif tracking-tight">Select a test file and click <span className="text-accent font-semibold">Run Tests</span></p>
-                  <button
-                    onClick={() => setShowAIGen(true)}
-                    className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-accent/20 hover:bg-accent/30 border border-violet-700/50 text-accent text-sm font-medium transition-colors"
-                  >
-                    ✨ Generate a test with AI
-                  </button>
-                </div>
-              )}
-
-              {/* Main content: live preview + test cards */}
-              <div className={`flex gap-3 ${liveScreenshotUrl && runStatus === 'running' ? '' : 'flex-col'}`}>
-                {/* Live browser preview panel — shown during test runs */}
-                {liveScreenshotUrl && runStatus === 'running' && (
-                  <div className="w-[420px] shrink-0 bg-surface border border-border rounded-xl overflow-hidden flex flex-col shadow-card">
-                    <div className="shrink-0 px-3 py-2 border-b border-border flex items-center gap-2 bg-surface-2/30">
-                      <div className="flex gap-1">
-                        <span className="w-2.5 h-2.5 rounded-full bg-red-500/70" />
-                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500/70" />
-                        <span className="w-2.5 h-2.5 rounded-full bg-green-500/70" />
-                      </div>
-                      <span className="text-xs text-fg-subtle font-serif font-medium ml-1">Live Browser</span>
-                      <span className="ml-auto flex items-center gap-1.5 text-[10px] text-accent">
-                        <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
-                        streaming
-                      </span>
-                    </div>
-                    <div className="flex-1 overflow-hidden bg-black/20 flex items-start justify-center">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        key={liveScreenshotUrl}
-                        src={liveScreenshotUrl}
-                        alt="Live browser"
-                        className="w-full object-contain select-none"
-                        draggable={false}
-                      />
-                    </div>
+              <div
+                className="shrink-0 flex flex-col overflow-hidden border-r border-border bg-surface"
+                style={{ width: browserPx }}
+              >
+                {/* Browser chrome */}
+                <div className="shrink-0 px-3 py-2 border-b border-border flex items-center gap-2 bg-surface-2/30">
+                  <div className="flex gap-1">
+                    <span className={`w-2.5 h-2.5 rounded-full ${runStatus === 'running' ? 'bg-red-500/70' : 'bg-fg-subtle/20'}`} />
+                    <span className={`w-2.5 h-2.5 rounded-full ${runStatus === 'running' ? 'bg-amber-500/70' : 'bg-fg-subtle/20'}`} />
+                    <span className={`w-2.5 h-2.5 rounded-full ${runStatus === 'running' ? 'bg-green-500/70' : 'bg-fg-subtle/20'}`} />
                   </div>
-                )}
-
-                {/* Test cards */}
-                <div className="flex-1 space-y-2 min-w-0">
-                  {filteredEntries.map(([key, state]) => (
-                    <TestCard
-                      key={key}
-                      testKey={key}
-                      testName={key.split('::')[0]}
-                      device={state.device}
-                      status={state.status}
-                      durationMs={state.durationMs}
-                      result={state.result}
-                      healSuggestion={state.healSuggestion}
-                      liveSteps={state.liveSteps}
-                      isFlaky={flakyTests.has(key.split('::')[0])}
-                      filePath={filePath}
-                      onScreenshotClick={setModalUrl}
-                      onHealApprove={(orig, healed) => handleHealApprove(key, orig, healed)}
-                      onHealReject={() => handleHealReject(key)}
-                      onRetry={() => handleRetry(filePath, lastOptions)}
-                    />
-                  ))}
+                  <span className="text-xs text-fg-subtle font-serif font-medium ml-1">
+                    {runStatus === 'running' ? 'Live Browser' : 'Final State'}
+                  </span>
+                  {runStatus === 'running' ? (
+                    <span className="ml-auto flex items-center gap-1.5 text-[10px] text-accent">
+                      <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
+                      streaming
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => setModalUrl(liveScreenshotUrl)}
+                      className="ml-auto text-[10px] text-fg-subtle hover:text-fg-muted transition-colors"
+                      title="Open fullscreen"
+                    >
+                      ⤢
+                    </button>
+                  )}
+                </div>
+                {/* Viewport */}
+                <div className="flex-1 overflow-hidden bg-black/20 flex items-start justify-center">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    key={liveScreenshotUrl}
+                    src={liveScreenshotUrl}
+                    alt="Live browser"
+                    className="w-full object-contain select-none cursor-pointer"
+                    draggable={false}
+                    onClick={() => setModalUrl(liveScreenshotUrl)}
+                  />
                 </div>
               </div>
 
-              {/* Live preview after run completes — smaller thumbnail */}
-              {liveScreenshotUrl && runStatus === 'done' && (
-                <div className="mt-3 bg-surface border border-border rounded-xl overflow-hidden shadow-card">
-                  <div className="px-3 py-2 border-b border-border flex items-center gap-2 bg-surface-2/30">
-                    <div className="flex gap-1">
-                      <span className="w-2.5 h-2.5 rounded-full bg-fg-subtle/30" />
-                      <span className="w-2.5 h-2.5 rounded-full bg-fg-subtle/30" />
-                      <span className="w-2.5 h-2.5 rounded-full bg-fg-subtle/30" />
-                    </div>
-                    <span className="text-[11px] text-fg-subtle font-medium ml-1">Final State</span>
-                  </div>
-                  <div className="overflow-hidden bg-black/20 flex items-start justify-center max-h-48">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={liveScreenshotUrl} alt="Final state" className="w-full object-contain select-none cursor-pointer" draggable={false} onClick={() => setModalUrl(liveScreenshotUrl)} />
-                  </div>
-                </div>
-              )}
+              {/* Drag-resize handle */}
+              <div
+                className="w-1 shrink-0 cursor-col-resize hover:bg-accent/50 active:bg-accent/70 transition-colors relative group"
+                onMouseDown={handleDividerMouseDown}
+              >
+                <div className="absolute inset-y-0 -left-1 -right-1" />
+                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-0.5 h-10 rounded-full bg-border group-hover:bg-accent/60 transition-colors" />
+              </div>
             </>
           )}
+
+          {/* Content column */}
+          <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+
+            {/* Heal approval modal overlay */}
+            {healProposal && (
+              <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-8 animate-fade-in">
+                <div className="bg-surface border border-border rounded-2xl shadow-pop max-w-lg w-full p-0 overflow-hidden" onClick={e => e.stopPropagation()}>
+                  <div className="px-6 py-5 border-b border-border bg-amber-950/20">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-amber-900/40 border border-amber-700/50 flex items-center justify-center text-lg">
+                        <span className="text-amber-400">⚡</span>
+                      </div>
+                      <div>
+                        <h3 className="text-fg font-serif font-semibold text-base tracking-tight">Self-Heal Permission Required</h3>
+                        <p className="text-fg-subtle text-xs mt-0.5">A fix has been identified for <span className="text-fg-muted font-mono">{healProposal.testName}</span></p>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="px-6 py-5 space-y-4">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="rounded-lg bg-red-950/40 border border-red-800/40 p-3">
+                        <div className="text-danger text-[10px] mb-2 font-semibold uppercase tracking-wider">Original (failed)</div>
+                        <code className="text-danger text-xs font-mono leading-relaxed break-words">{healProposal.original}</code>
+                      </div>
+                      <div className="rounded-lg bg-green-950/40 border border-green-800/40 p-3">
+                        <div className="text-success text-[10px] mb-2 font-semibold uppercase tracking-wider">Proposed fix</div>
+                        <code className="text-success text-xs font-mono leading-relaxed break-words">{healProposal.healed}</code>
+                      </div>
+                    </div>
+                    <p className="text-fg-muted text-xs leading-relaxed">{healProposal.explanation}</p>
+                  </div>
+                  <div className="px-6 py-4 border-t border-border flex items-center gap-3 bg-surface-2/30">
+                    <label className="flex items-center gap-2 cursor-pointer flex-1 group">
+                      <input
+                        type="checkbox"
+                        className="w-3.5 h-3.5 rounded accent-green-500"
+                        checked={healAutoSave}
+                        onChange={(e) => setHealAutoSave(e.target.checked)}
+                      />
+                      <span className="text-xs text-fg-muted group-hover:text-fg transition-colors">Save to file if successful</span>
+                    </label>
+                    <button
+                      onClick={() => void handleHealProposalResponse('deny')}
+                      disabled={healResponding}
+                      className="px-4 py-2 rounded-lg border border-border-strong text-fg-muted text-sm font-medium hover:bg-surface-2 transition-colors disabled:opacity-50"
+                    >
+                      Deny
+                    </button>
+                    <button
+                      onClick={() => void handleHealProposalResponse('approve')}
+                      disabled={healResponding}
+                      className="px-5 py-2 rounded-lg bg-green-700 hover:bg-green-600 text-white text-sm font-semibold transition-colors disabled:opacity-50 flex items-center gap-2"
+                    >
+                      {healResponding ? (
+                        <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      ) : (
+                        <span>⚡</span>
+                      )}
+                      Approve Heal
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {showRecorder ? (
+              /* Recorder: full-height browser + steps panel */
+              <div className="flex-1 overflow-hidden p-3">
+                <div className="flex gap-3 h-full">
+                  {/* Live browser screenshot */}
+                  <div className="flex-1 bg-surface border border-border rounded-lg overflow-hidden flex flex-col min-w-0">
+                    <div className="shrink-0 px-3 py-2 border-b border-border flex items-center gap-2">
+                      <span className="text-xs text-fg-subtle font-medium">Browser</span>
+                      {recStatus === 'recording' && <span className="text-xs text-fg-subtle">— click to record · click input then type</span>}
+                    </div>
+                    <div className="flex-1 overflow-auto flex items-start justify-center bg-black/30">
+                      {!recScreenshotUrl ? (
+                        <div className="flex flex-col items-center justify-center w-full h-full gap-3 text-fg-subtle text-xs font-mono">
+                          {recStatus === 'recording' ? (
+                            <>
+                              <span className="w-5 h-5 border-2 border-fg-subtle/20 border-t-accent rounded-full animate-spin" />
+                              <span className="text-accent/70 transition-all duration-500">{BROWSER_LOADING_MESSAGES[browserLoadingMsgIdx]}</span>
+                            </>
+                          ) : (
+                            <span>No preview</span>
+                          )}
+                        </div>
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          ref={recImgRef}
+                          src={recScreenshotUrl}
+                          alt="Browser"
+                          tabIndex={recStatus === 'recording' ? 0 : -1}
+                          className={`max-w-full object-contain select-none outline-none ${recStatus === 'recording' ? 'cursor-pointer focus:ring-2 focus:ring-accent' : 'cursor-default'}`}
+                          onClick={e => void handleRecImgClick(e)}
+                          onKeyDown={handleRecKeyDown}
+                          onPaste={handleRecPaste}
+                          draggable={false}
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Steps + generated content */}
+                  <div className="w-72 shrink-0 bg-surface border border-border rounded-lg flex flex-col overflow-hidden">
+                    <div className="shrink-0 px-4 py-3 border-b border-border flex items-center justify-between">
+                      <span className="text-sm font-medium text-fg-muted">Recorded steps</span>
+                      <span className="text-xs text-fg-subtle">{recSteps.length}</span>
+                    </div>
+                    <div className="flex-1 overflow-y-auto log-scroll">
+                      {recSteps.length === 0 ? (
+                        <div className="p-6 text-center text-fg-subtle text-xs font-mono space-y-3">
+                          <p>Click in the browser to capture steps…</p>
+                          <p className="text-fg-subtle/40 text-[10px] italic leading-relaxed">
+                            "QA: the art of finding what developers<br />swore was impossible to break."
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="p-3 space-y-0.5">
+                          {recSteps.map((step, i) => (
+                            <div key={step.id}>
+                              <div
+                                draggable
+                                onDragStart={() => handleDragStart(i)}
+                                onDragOver={e => handleDragOver(e, i)}
+                                onDrop={handleDrop}
+                                className={`flex items-center gap-2 group rounded px-2 py-1.5 ${dragIdx === i ? 'bg-violet-900/30' : 'hover:bg-surface-2/60'}`}
+                              >
+                                <span className="text-fg-subtle cursor-grab active:cursor-grabbing text-sm select-none">⠿</span>
+                                <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded border font-semibold uppercase tracking-wide ${TYPE_COLORS[recStepType(step.text)]}`}>
+                                  {recStepType(step.text)}
+                                </span>
+                                <input
+                                  className="flex-1 bg-transparent font-mono text-xs text-fg-muted focus:outline-none focus:bg-surface-2 rounded px-1 py-0.5 min-w-0"
+                                  value={step.text}
+                                  onChange={e => setRecSteps(steps => steps.map((s, j) => j === i ? { ...s, text: e.target.value } : s))}
+                                />
+                                <button
+                                  onClick={() => setRecSteps(steps => steps.filter((_, j) => j !== i))}
+                                  className="opacity-0 group-hover:opacity-100 text-fg-subtle hover:text-danger transition-all text-xs px-1 shrink-0"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                              <div className="flex justify-center opacity-0 hover:opacity-100 transition-opacity h-3 group/add relative">
+                                <button
+                                  onClick={() => insertAssertAt(i)}
+                                  className="absolute -translate-y-1/2 top-1/2 text-[10px] text-fg-subtle hover:text-success bg-surface border border-border-strong hover:border-success/50 px-2 py-0.5 rounded transition-colors"
+                                >
+                                  + assert
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Editable generated content */}
+                    {recContent !== null && (
+                      <div className="shrink-0 border-t border-border flex flex-col">
+                        <div className="px-3 py-2 flex items-center gap-1.5">
+                          <span className="text-xs text-fg-subtle font-medium">Generated .qa.md</span>
+                          <span className="text-xs text-fg-subtle">· editable</span>
+                          <button
+                            onClick={() => setRecContent(buildRecContent(recStepsRef.current))}
+                            className="ml-auto text-[10px] text-fg-subtle hover:text-accent transition-colors"
+                            title="Regenerate from current step list"
+                          >
+                            ↻ sync
+                          </button>
+                        </div>
+                        <textarea
+                          className="w-full px-3 pb-2 font-mono text-xs text-fg-muted bg-transparent resize-none focus:outline-none max-h-40 overflow-y-auto"
+                          rows={7}
+                          value={recContent}
+                          onChange={e => { setRecContent(e.target.value); setRecSaved(false); }}
+                          spellCheck={false}
+                        />
+                        <div className="px-3 pb-2">
+                          <button
+                            onClick={handleRecCopy}
+                            className={`w-full py-1 rounded text-xs font-medium transition-colors ${
+                              recCopied
+                                ? 'bg-green-800/60 text-success'
+                                : 'bg-surface-2 hover:bg-surface-3 text-fg-muted border border-border-strong'
+                            }`}
+                          >
+                            {recCopied ? '✓ Copied' : '⎘ Copy — paste into qa.md'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Filter tabs + AI generate button — sticky top bar */}
+                {(testEntries.length > 0 || (runStatus !== 'idle' && tests.size > 0)) && (
+                  <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-border/40 bg-app z-10">
+                    <FilterTabs
+                      filter={filterStatus}
+                      counts={{ total: totalCount, passed: passedCount, failed: failedCount, skipped: skippedCount }}
+                      onChange={setFilterStatus}
+                    />
+                    <button
+                      onClick={() => setShowAIGen(true)}
+                      className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium text-accent hover:text-accent border border-accent/50 hover:border-accent bg-violet-950/20 hover:bg-violet-950/40 transition-colors"
+                    >
+                      ✨ Generate Test
+                    </button>
+                  </div>
+                )}
+
+                {/* Scrollable test cards */}
+                <div className="flex-1 overflow-y-auto premium-scroll pb-3 px-1 pt-2">
+                  {/* Idle empty state */}
+                  {testEntries.length === 0 && runStatus === 'idle' && (
+                    <div className="flex flex-col items-center justify-center h-full text-fg-subtle gap-5 animate-fade-in">
+                      <div className="text-6xl opacity-20">▶</div>
+                      <p className="text-base font-serif tracking-tight">Select a test file and click <span className="text-accent font-semibold">Run Tests</span></p>
+                      <button
+                        onClick={() => setShowAIGen(true)}
+                        className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-accent/20 hover:bg-accent/30 border border-violet-700/50 text-accent text-sm font-medium transition-colors"
+                      >
+                        ✨ Generate a test with AI
+                      </button>
+                      <div className="mt-6 max-w-md text-center space-y-1.5 border border-border/30 rounded-lg px-6 py-4 bg-surface/40">
+                        <p className="text-[11px] text-fg-subtle/80 font-mono">{TESTING_JOKES[jokeIdx].q}</p>
+                        <p className="text-[11px] text-fg-subtle font-mono italic">{TESTING_JOKES[jokeIdx].a}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Engine startup loading state */}
+                  {testEntries.length === 0 && runStatus === 'running' && (
+                    <div className="flex flex-col items-center justify-center h-full text-fg-subtle gap-5 animate-fade-in">
+                      <span className="w-8 h-8 border-2 border-fg-subtle/20 border-t-accent rounded-full animate-spin" />
+                      <div className="text-center space-y-1">
+                        <p className="text-sm text-accent/80 font-mono transition-all duration-500">{RUN_LOADING_MESSAGES[runLoadingMsgIdx]}</p>
+                        <p className="text-xs text-fg-subtle/50 font-mono">this takes a few seconds on first run</p>
+                      </div>
+                      <div className="mt-4 max-w-md text-center space-y-1.5 border border-border/30 rounded-lg px-6 py-4 bg-surface/40">
+                        <p className="text-[11px] text-fg-subtle/80 font-mono">{TESTING_JOKES[runLoadingJokeIdx].q}</p>
+                        <p className="text-[11px] text-fg-subtle font-mono italic">{TESTING_JOKES[runLoadingJokeIdx].a}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Test cards */}
+                  <div className="space-y-2">
+                    {filteredEntries.map(([key, state]) => (
+                      <TestCard
+                        key={key}
+                        testKey={key}
+                        testName={key.split('::')[0]}
+                        device={state.device}
+                        status={state.status}
+                        durationMs={state.durationMs}
+                        result={state.result}
+                        healSuggestion={state.healSuggestion}
+                        liveSteps={state.liveSteps}
+                        isFlaky={flakyTests.has(key.split('::')[0])}
+                        filePath={filePath}
+                        onScreenshotClick={setModalUrl}
+                        onHealApprove={(orig, healed) => handleHealApprove(key, orig, healed)}
+                        onHealReject={() => handleHealReject(key)}
+                        onRetry={() => handleRetry(filePath, lastOptions)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
-        {/* Lower: console terminal */}
-        <div className="shrink-0 border-t border-border rounded-b-xl overflow-hidden" style={{ height: '260px' }}>
-          <LiveLog lines={logLines} running={runStatus === 'running'} />
+        {/* Console — collapsible */}
+        <div className="shrink-0 border-t border-border/60">
+          <button
+            onClick={() => setConsoleOpen(v => !v)}
+            className="w-full flex items-center justify-between px-4 py-2 hover:bg-surface-2/40 transition-colors group"
+          >
+            <div className="flex items-center gap-2.5">
+              <span className="text-[10px] font-mono font-semibold text-fg-subtle uppercase tracking-widest">Console</span>
+              {logLines.length > 0 && (
+                <span className="text-[10px] text-fg-subtle bg-surface-2 px-1.5 py-0.5 rounded font-mono tabular-nums">{logLines.length}</span>
+              )}
+              {runStatus === 'running' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
+              )}
+            </div>
+            <span
+              className={`text-fg-subtle text-[10px] transition-transform duration-200 ease-out ${
+                consoleOpen ? '' : '-rotate-90'
+              }`}
+            >
+              ▾
+            </span>
+          </button>
+          <div
+            className={`grid transition-[grid-template-rows] duration-200 ease-out ${
+              consoleOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'
+            }`}
+          >
+            <div className="overflow-hidden min-h-0">
+              <div style={{ height: 220 }}>
+                <LiveLog lines={logLines} running={runStatus === 'running'} />
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 

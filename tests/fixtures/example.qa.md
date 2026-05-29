@@ -79,11 +79,11 @@ tags: [ui]
 
 - Navigate to /
 - Assert: theme toggle button is visible
-- Click: theme toggle
-- Assert: page background is dark
+- Click: Switch between dark and light mode
+- Assert: page is in dark color scheme
 - Screenshot: dark-mode
-- Click: theme toggle
-- Assert: page background is light
+- Click: Switch between dark and light mode
+- Assert: page is in light color scheme
 - Screenshot: light-mode
 
 ## Test: Get Started Flow

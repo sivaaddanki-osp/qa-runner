@@ -11,7 +11,8 @@ import type {
   DeviceProfile,
   TestStatus,
   AnomalySeverity,
-  UISnapshot,
+  PageSnapshot,
+  SnapshotElement,
   A11yIssue,
   TestStep,
 } from '../types.js';
@@ -29,6 +30,29 @@ function summariseA11y(issues: A11yIssue[]): string {
     .map((i) => `${i.id} (${i.impact})`)
     .join(', ');
   return `axe-core found ${issues.length} WCAG violation(s): ${top}${issues.length > 3 ? '…' : ''}`;
+}
+
+// Flattens the curated element layer into one compact line per element. The flat
+// `#ref tag key=val "text"` form is markedly cheaper in tokens than JSON.
+function serializeElements(elements: SnapshotElement[], truncated: boolean): string {
+  if (elements.length === 0) return '(no interactive elements captured)';
+  const lines = elements.map((e) => {
+    const parts: string[] = [`#${e.ref} ${e.tag}`];
+    if (e.role) parts.push(`role=${e.role}`);
+    if (e.type) parts.push(`type=${e.type}`);
+    if (e.id) parts.push(`id=${e.id}`);
+    if (e.testId) parts.push(`testid=${e.testId}`);
+    if (e.name) parts.push(`name=${e.name}`);
+    if (e.placeholder) parts.push(`ph="${e.placeholder}"`);
+    if (e.ariaLabel) parts.push(`aria="${e.ariaLabel}"`);
+    if (e.value !== undefined) parts.push(`value="${e.value}"`);
+    if (e.checked !== undefined) parts.push(e.checked ? 'checked' : 'unchecked');
+    if (e.disabled) parts.push('disabled');
+    if (!e.visible) parts.push('hidden');
+    if (e.text) parts.push(`"${e.text}"`);
+    return parts.join(' ');
+  });
+  return truncated ? `${lines.join('\n')}\n…(list truncated)` : lines.join('\n');
 }
 
 interface ClaudeStepResponse {
@@ -297,9 +321,9 @@ export class ClaudeRunner {
               `    → [batch ×${batchSteps.length}] ${batchSteps.map((s) => `"${s.raw}"`).join(', ')}\n`,
             );
 
-            let snapshot: UISnapshot | null = null;
+            let snapshot: PageSnapshot | null = null;
             try {
-              snapshot = await engine.getAriaSnapshot();
+              snapshot = await engine.getPageSnapshot();
             } catch (err) {
               const errMsg = err instanceof Error ? err.message : String(err);
               for (const bs of batchSteps) {
@@ -476,7 +500,7 @@ export class ClaudeRunner {
             }
 
             if (!shouldStop) {
-              const snapshot = await engine.getAriaSnapshot();
+              const snapshot = await engine.getPageSnapshot();
               ariaSnapshot = snapshot.ariaTree;
 
               const stepIdx = stepResults.length;
@@ -707,6 +731,11 @@ Respond with ONLY a fenced JSON block in this exact shape — no prose, no pream
     const ctx = projectContext ? `Project context:\n${projectContext}\n\n` : '';
     return `${ctx}You evaluate a single QA test step against a page's accessibility tree.
 
+You are also given a list of interactive elements with their selectors (id/testid/name),
+current form values, visibility, and disabled/checked state. Use it to resolve assertions
+the accessibility tree alone cannot — e.g. exact field values, hidden vs visible, or
+disabled controls.
+
 Output ONLY a fenced JSON block in this exact shape — no prose, no analysis, no preamble:
 
 \`\`\`json
@@ -724,6 +753,11 @@ Output ONLY a fenced JSON block in this exact shape — no prose, no analysis, n
   private buildBatchSnapshotSystem(projectContext?: string): string {
     const ctx = projectContext ? `Project context:\n${projectContext}\n\n` : '';
     return `${ctx}You evaluate multiple QA test assertions against a page's accessibility tree.
+
+You are also given a list of interactive elements with their selectors (id/testid/name),
+current form values, visibility, and disabled/checked state. Use it to resolve assertions
+the accessibility tree alone cannot — e.g. exact field values, hidden vs visible, or
+disabled controls.
 
 Output ONLY a fenced JSON block — no prose, no preamble:
 
@@ -785,7 +819,7 @@ Respond with ONLY a fenced JSON block in this exact shape — no prose, no pream
 
   private async evaluateStepFromSnapshot(
     stepRaw: string,
-    snapshot: UISnapshot,
+    snapshot: PageSnapshot,
     deviceName: string,
     projectContext?: string,
   ): Promise<ClaudeStepResponse> {
@@ -795,6 +829,9 @@ Title: ${snapshot.title}
 
 Accessibility tree:
 ${snapshot.ariaTree}
+
+Interactive elements (selectors + state):
+${serializeElements(snapshot.elements, snapshot.truncated)}
 
 Step to evaluate: "${stepRaw}"`;
 
@@ -809,7 +846,7 @@ Step to evaluate: "${stepRaw}"`;
 
   private async evaluateBatchFromSnapshot(
     steps: ReadonlyArray<{ raw: string }>,
-    snapshot: UISnapshot,
+    snapshot: PageSnapshot,
     deviceName: string,
     projectContext?: string,
   ): Promise<ClaudeStepResponse[]> {
@@ -821,6 +858,9 @@ Title: ${snapshot.title}
 
 Accessibility tree:
 ${snapshot.ariaTree}
+
+Interactive elements (selectors + state):
+${serializeElements(snapshot.elements, snapshot.truncated)}
 
 Assertions to evaluate:
 ${assertionsList}`;

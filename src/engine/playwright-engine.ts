@@ -9,7 +9,14 @@ import {
   type BrowserContextOptions,
 } from '@playwright/test';
 import type { IBrowserEngine } from './interface.js';
-import type { DeviceProfile, NetworkProfile, A11yIssue, UISnapshot } from '../types.js';
+import type {
+  DeviceProfile,
+  NetworkProfile,
+  A11yIssue,
+  UISnapshot,
+  PageSnapshot,
+  SnapshotElement,
+} from '../types.js';
 
 const requireModule = createRequire(import.meta.url);
 
@@ -26,7 +33,7 @@ function stripQuotes(s: string): string {
 }
 
 const NOISE_SUFFIX =
-  /\s+(button|btn|link|anchor|icon|image|img|tab|menuitem|menu\s*item|menu|item|field|input|textarea|box|textbox|searchbox|checkbox|radio|option|dropdown|toggle|switch|element|control|widget|component)s?$/i;
+  /\s+(button|btn|link|anchor|icon|image|img|tab|menuitem|menu\s*item|menu|item|field|input|textarea|box|textbox|searchbox|checkbox|radio|option|dropdown|toggle|switch|element|control|widget|component|container|wrapper|panel|section|form|group|area|label|header|footer|badge|chip|tag|card|row|cell|column|col)s?$/i;
 
 function stripNoise(s: string): string {
   return s
@@ -48,12 +55,25 @@ function buildCandidates(raw: string): string[] {
   const stripped = stripNoise(target);
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const c of [target, stripped]) {
-    if (c && !seen.has(c)) {
-      seen.add(c);
-      out.push(c);
+
+  const add = (s: string): void => {
+    const t = s.replace(/\s+/g, ' ').trim();
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      out.push(t);
     }
+  };
+
+  add(target);
+  add(stripped);
+
+  // kebab / camelCase / snake_case variants for data-testid attribute matching
+  if (/\s/.test(stripped)) {
+    add(stripped.toLowerCase().replace(/\s+/g, '-'));
+    add(stripped.replace(/\s+(\w)/g, (_, c: string) => c.toUpperCase()));
+    add(stripped.toLowerCase().replace(/\s+/g, '_'));
   }
+
   return out;
 }
 
@@ -95,6 +115,33 @@ function buildClickableLocators(page: Page, raw: string): Locator[] {
     list.push(page.locator(`[data-test*="${attr}" i]`));
     list.push(page.locator(`[title*="${attr}" i]`));
     list.push(page.locator(`a[href*="${attr}" i]`));
+
+    // Common test-id conventions
+    list.push(page.locator(`[data-cy*="${attr}" i]`));
+    list.push(page.locator(`[data-qa*="${attr}" i]`));
+    list.push(page.locator(`[data-e2e*="${attr}" i]`));
+    list.push(page.locator(`[name*="${attr}" i]`));
+
+    // Broadest catch-all: any interactive element whose visible text contains the label.
+    // Placed last so precise role/attribute matches take priority in Phase 1.
+    list.push(
+      page
+        .locator(
+          'button, a, [role="button"], [role="link"], input[type="submit"], input[type="button"], label',
+        )
+        .filter({ hasText: re }),
+    );
+  }
+
+  // For submit-flavoured targets add bare submit controls (no text matching needed)
+  const primaryCandidate = candidates[0] ?? '';
+  if (
+    /\b(submit|sign[\s-]?in|log[\s-]?in|login|signin|continue|proceed|next|register|sign[\s-]?up|signup|save|confirm|done|finish|complete)\b/i.test(
+      primaryCandidate,
+    )
+  ) {
+    list.push(page.locator('button[type="submit"]'));
+    list.push(page.locator('input[type="submit"]'));
   }
 
   return list;
@@ -179,6 +226,25 @@ function buildFillableLocators(page: Page, raw: string): Locator[] {
     list.push(page.locator(`input[placeholder*="${attr}" i]`));
     list.push(page.locator(`textarea[placeholder*="${attr}" i]`));
     list.push(page.locator(`[contenteditable="true"][aria-label*="${attr}" i]`));
+
+    // Common test-id conventions
+    list.push(page.locator(`[data-cy*="${attr}" i]`));
+    list.push(page.locator(`[data-qa*="${attr}" i]`));
+    list.push(page.locator(`[data-e2e*="${attr}" i]`));
+
+    // Typed input selectors — name / aria-label / placeholder partial match
+    list.push(page.locator(`input[type="text"][name*="${attr}" i]`));
+    list.push(page.locator(`input[type="email"][name*="${attr}" i]`));
+    list.push(page.locator(`input[type="password"][name*="${attr}" i]`));
+    list.push(page.locator(`input[type="search"][name*="${attr}" i]`));
+    list.push(page.locator(`input[type="tel"][name*="${attr}" i]`));
+    list.push(page.locator(`input[type="text"][aria-label*="${attr}" i]`));
+    list.push(page.locator(`input[type="email"][aria-label*="${attr}" i]`));
+    list.push(page.locator(`input[type="password"][aria-label*="${attr}" i]`));
+    list.push(page.locator(`input[type="search"][aria-label*="${attr}" i]`));
+    list.push(page.locator(`input[type="text"][placeholder*="${attr}" i]`));
+    list.push(page.locator(`input[type="search"][placeholder*="${attr}" i]`));
+    list.push(page.locator(`[contenteditable]:not([contenteditable="false"])[name*="${attr}" i]`));
   }
 
   return list;
@@ -189,22 +255,53 @@ async function resolveAndAct(
   action: (loc: Locator) => Promise<void>,
   label: string,
 ): Promise<void> {
+  // Phase 1: all count() calls in parallel — single DOM round-trip for the whole candidate set
+  const counts = await Promise.all(locators.map((loc) => loc.count().catch(() => 0)));
+
   let lastError: unknown;
-  for (const loc of locators) {
-    const matched = await loc.count().catch(() => 0);
-    if (matched > 0) {
-      const first = loc.first();
+  for (let i = 0; i < locators.length; i += 1) {
+    if ((counts[i] ?? 0) > 0) {
+      const first = locators[i].first();
       await first.scrollIntoViewIfNeeded({ timeout: 1000 }).catch(() => {});
       try {
         await action(first);
         return;
       } catch (err) {
+        // Hard navigation/close errors should propagate immediately
+        if (err instanceof Error && /closed|navigated/i.test(err.message)) throw err;
         lastError = err;
       }
     }
   }
-  const detail = lastError instanceof Error ? `: ${lastError.message}` : '';
-  throw new Error(`Could not resolve element for ${label}${detail}`);
+
+  // Phase 2: nothing was visible yet (SPA async render) — race all locators simultaneously.
+  // Attach .catch on each sub-promise so the losers don't produce unhandled rejections
+  // after Promise.any resolves.
+  let winner: Locator;
+  try {
+    winner = await Promise.any(
+      locators.map((loc): Promise<Locator> => {
+        const p = (async (): Promise<Locator> => {
+          const first = loc.first();
+          await first.waitFor({ state: 'visible', timeout: 4000 });
+          return first;
+        })();
+        p.catch(() => {});
+        return p;
+      }),
+    );
+  } catch {
+    const detail = lastError instanceof Error ? `: ${lastError.message}` : '';
+    throw new Error(`Element not found for: ${label}${detail}`);
+  }
+
+  await winner.scrollIntoViewIfNeeded({ timeout: 1000 }).catch(() => {});
+  try {
+    await action(winner);
+  } catch (err) {
+    const detail = err instanceof Error ? `: ${err.message}` : '';
+    throw new Error(`Found element but action failed for ${label}${detail}`);
+  }
 }
 
 interface NetworkCondition {
@@ -254,6 +351,81 @@ function isRawAxeViolation(value: unknown): value is RawAxeViolation {
   );
 }
 
+// Enriched-snapshot extraction limits — keep the curated element list token-cheap.
+const SNAPSHOT_NODE_CAP = 150;
+const SNAPSHOT_TEXT_MAX = 80;
+const SNAPSHOT_ATTR_MAX = 60;
+
+// Shape produced inside the browser by the DOM walk. Crosses the page.evaluate
+// boundary as `unknown` and must be validated Node-side before use.
+interface RawSnapshotElement {
+  ref: number;
+  tag: string;
+  role?: string;
+  type?: string;
+  text?: string;
+  id?: string;
+  testId?: string;
+  name?: string;
+  cls?: string;
+  placeholder?: string;
+  ariaLabel?: string;
+  href?: string;
+  value?: string;
+  checked?: boolean;
+  disabled?: boolean;
+  visible: boolean;
+  rect?: { x: number; y: number; w: number; h: number };
+}
+
+interface RawWalkResult {
+  elements: RawSnapshotElement[];
+  truncated: boolean;
+}
+
+function isRawWalkResult(value: unknown): value is RawWalkResult {
+  if (typeof value !== 'object' || value === null) return false;
+  if (!('elements' in value && 'truncated' in value)) return false;
+  const v = value as Record<'elements' | 'truncated', unknown>;
+  return Array.isArray(v.elements) && typeof v.truncated === 'boolean';
+}
+
+function isRawSnapshotElement(value: unknown): value is RawSnapshotElement {
+  if (typeof value !== 'object' || value === null) return false;
+  if (!('ref' in value && 'tag' in value && 'visible' in value)) return false;
+  const v = value as Record<'ref' | 'tag' | 'visible', unknown>;
+  return typeof v.ref === 'number' && typeof v.tag === 'string' && typeof v.visible === 'boolean';
+}
+
+// Validated raw → public SnapshotElement. The browser already truncated/shaped the
+// values; this is a field copy that drops any keys the guard could not vouch for.
+function toSnapshotElement(raw: RawSnapshotElement): SnapshotElement {
+  const el: SnapshotElement = { ref: raw.ref, tag: raw.tag, visible: raw.visible };
+  if (typeof raw.role === 'string') el.role = raw.role;
+  if (typeof raw.type === 'string') el.type = raw.type;
+  if (typeof raw.text === 'string') el.text = raw.text;
+  if (typeof raw.id === 'string') el.id = raw.id;
+  if (typeof raw.testId === 'string') el.testId = raw.testId;
+  if (typeof raw.name === 'string') el.name = raw.name;
+  if (typeof raw.cls === 'string') el.cls = raw.cls;
+  if (typeof raw.placeholder === 'string') el.placeholder = raw.placeholder;
+  if (typeof raw.ariaLabel === 'string') el.ariaLabel = raw.ariaLabel;
+  if (typeof raw.href === 'string') el.href = raw.href;
+  if (typeof raw.value === 'string') el.value = raw.value;
+  if (typeof raw.checked === 'boolean') el.checked = raw.checked;
+  if (typeof raw.disabled === 'boolean') el.disabled = raw.disabled;
+  if (
+    raw.rect &&
+    typeof raw.rect.x === 'number' &&
+    typeof raw.rect.y === 'number' &&
+    typeof raw.rect.w === 'number' &&
+    typeof raw.rect.h === 'number'
+  ) {
+    el.rect = { x: raw.rect.x, y: raw.rect.y, w: raw.rect.w, h: raw.rect.h };
+  }
+  return el;
+}
+
 const NETWORK_CONDITIONS: Record<NetworkProfile, NetworkCondition> = {
   'slow-3g': {
     downloadThroughput: (500 * 1024) / 8,
@@ -272,6 +444,14 @@ export class PlaywrightEngine implements IBrowserEngine {
   private page: Page | null = null;
 
   private axeCoreLoaded = false;
+
+  // Enriched snapshot cache. Reused across reads until a DOM-mutating action
+  // invalidates it. Starts dirty so the first request always captures.
+  private snapshotCache: PageSnapshot | null = null;
+
+  private snapshotDirty = true;
+
+  private snapshotInFlight: Promise<PageSnapshot> | null = null;
 
   async launch(
     device: DeviceProfile,
@@ -295,6 +475,12 @@ export class PlaywrightEngine implements IBrowserEngine {
         };
 
     this.context = await this.browser.newContext(contextOptions);
+
+    // When run under tsx/esbuild (keepNames), functions passed to page.evaluate are
+    // serialized with injected `__name(...)` helper calls that don't exist in the browser,
+    // producing "ReferenceError: __name is not defined". Polyfill it as a no-op identity.
+    // Passed as a string so esbuild cannot re-inject `__name` into the polyfill itself.
+    await this.context.addInitScript('globalThis.__name = globalThis.__name || ((fn) => fn);');
 
     if (network && network !== 'fast') {
       const tempPage = await this.context.newPage();
@@ -334,11 +520,20 @@ export class PlaywrightEngine implements IBrowserEngine {
       { timeout: 10000 },
     );
     this.axeCoreLoaded = false;
+    this.invalidateSnapshot();
     process.stdout.write(`  [navigate] landed on ${page.url()}\n`);
+  }
+
+  // Discards the cached snapshot — called by every DOM-mutating action so the next
+  // read re-captures. Read-only methods (waitFor, screenshot, snapshot getters) do not.
+  private invalidateSnapshot(): void {
+    this.snapshotCache = null;
+    this.snapshotDirty = true;
   }
 
   async click(target: string): Promise<void> {
     const page = this.getPage();
+    this.invalidateSnapshot();
     await resolveAndAct(
       buildClickableLocators(page, target),
       async (loc) => {
@@ -359,6 +554,7 @@ export class PlaywrightEngine implements IBrowserEngine {
   async fill(target: string, value: string): Promise<void> {
     const page = this.getPage();
     const resolved = value.replace(/\$\{(\w+)\}/g, (_, key: string) => process.env[key] ?? value);
+    this.invalidateSnapshot();
     await resolveAndAct(
       buildFillableLocators(page, target),
       (loc) => loc.fill(resolved, { timeout: 5000 }),
@@ -368,6 +564,7 @@ export class PlaywrightEngine implements IBrowserEngine {
 
   async hover(target: string): Promise<void> {
     const page = this.getPage();
+    this.invalidateSnapshot();
     await resolveAndAct(
       buildClickableLocators(page, target),
       (loc) => loc.hover({ timeout: 5000 }),
@@ -377,6 +574,9 @@ export class PlaywrightEngine implements IBrowserEngine {
 
   async scroll(target?: string): Promise<void> {
     const page = this.getPage();
+    // Scrolling shifts getBoundingClientRect and viewport-visibility, so element
+    // rects/visibility in a cached snapshot would go stale.
+    this.invalidateSnapshot();
     if (!target) {
       await page.evaluate(() => {
         window.scrollBy(0, 500);
@@ -419,6 +619,7 @@ export class PlaywrightEngine implements IBrowserEngine {
   }
 
   async select(target: string, value: string): Promise<void> {
+    this.invalidateSnapshot();
     await this.getPage().locator(target).first().selectOption(value, { timeout: 10000 });
   }
 
@@ -429,14 +630,16 @@ export class PlaywrightEngine implements IBrowserEngine {
       await page.waitForTimeout(ms);
       return;
     }
+    // Combine clickable + fillable so we can wait for any element type
     await resolveAndAct(
-      buildClickableLocators(page, condition),
+      [...buildClickableLocators(page, condition), ...buildFillableLocators(page, condition)],
       (loc) => loc.waitFor({ state: 'visible', timeout: 10000 }),
       `wait for "${condition}"`,
     );
   }
 
   async press(key: string): Promise<void> {
+    this.invalidateSnapshot();
     await this.getPage().keyboard.press(key);
   }
 
@@ -457,13 +660,180 @@ export class PlaywrightEngine implements IBrowserEngine {
     return this.getPage().url();
   }
 
+  // Thin projection of the (cached) enriched snapshot down to the legacy UISnapshot
+  // shape, so there is a single capture path.
   async getAriaSnapshot(): Promise<UISnapshot> {
+    const { url, title, ariaTree } = await this.getPageSnapshot();
+    return { url, title, ariaTree };
+  }
+
+  // Returns the cached enriched snapshot when clean; otherwise captures a fresh one.
+  // Concurrent calls while a capture is in flight share the same promise.
+  async getPageSnapshot(): Promise<PageSnapshot> {
+    if (!this.snapshotDirty && this.snapshotCache !== null) {
+      return this.snapshotCache;
+    }
+    if (this.snapshotInFlight !== null) {
+      return this.snapshotInFlight;
+    }
+    const capture = this.captureSnapshot();
+    this.snapshotInFlight = capture;
+    try {
+      const snap = await capture;
+      this.snapshotCache = snap;
+      this.snapshotDirty = false;
+      return snap;
+    } finally {
+      this.snapshotInFlight = null;
+    }
+  }
+
+  // Captures the ARIA tree, title, and a curated DOM element layer in one round-trip
+  // each. The DOM walk runs entirely in-page via a single TreeWalker pass, so its
+  // cost is one IPC regardless of DOM size.
+  private async captureSnapshot(): Promise<PageSnapshot> {
     const page = this.getPage();
-    const [ariaTree, title] = await Promise.all([
+    const [ariaTree, title, rawWalk] = await Promise.all([
       page.locator('body').ariaSnapshot(),
       page.title(),
+      page.evaluate(
+        ({ cap, textMax, attrMax }): RawWalkResult => {
+          const out: RawSnapshotElement[] = [];
+          let truncated = false;
+
+          const trunc = (s: string | null | undefined, n: number): string | undefined => {
+            if (!s) return undefined;
+            const t = s.replace(/\s+/g, ' ').trim();
+            if (!t) return undefined;
+            return t.length > n ? `${t.slice(0, n)}…` : t;
+          };
+
+          const TEST_ATTRS = ['data-testid', 'data-test', 'data-cy', 'data-qa', 'data-e2e'];
+          const INTERACTIVE = new Set([
+            'a',
+            'button',
+            'input',
+            'select',
+            'textarea',
+            'option',
+            'label',
+            'summary',
+          ]);
+          const ROLE_RE =
+            /^(button|link|tab|menuitem|checkbox|radio|switch|option|textbox|combobox|searchbox|navigation|region|main|banner|contentinfo|heading)$/;
+
+          const isVisible = (el: Element): boolean => {
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) return false;
+            const st = window.getComputedStyle(el);
+            if (st.visibility === 'hidden' || st.display === 'none' || st.opacity === '0') {
+              return false;
+            }
+            return r.bottom > 0 && r.top < window.innerHeight + 200;
+          };
+
+          const isCandidate = (el: Element): boolean => {
+            const tag = el.tagName.toLowerCase();
+            if (INTERACTIVE.has(tag)) return true;
+            const role = el.getAttribute('role');
+            if (role && ROLE_RE.test(role)) return true;
+            if (el.hasAttribute('contenteditable')) return true;
+            return TEST_ATTRS.some((a) => el.hasAttribute(a));
+          };
+
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+          let ref = 0;
+          let node: Node | null = walker.currentNode;
+          while (node) {
+            if (node instanceof Element && isCandidate(node)) {
+              if (out.length >= cap) {
+                truncated = true;
+                break;
+              }
+              const el = node;
+              const tag = el.tagName.toLowerCase();
+              const testId = TEST_ATTRS.map((a) => el.getAttribute(a)).find((v) => v) ?? undefined;
+              const visible = isVisible(el);
+              const rect = visible ? el.getBoundingClientRect() : undefined;
+
+              let value: string | undefined;
+              if (el instanceof HTMLInputElement) {
+                if (el.type === 'password') {
+                  value = el.value ? '••••' : undefined;
+                } else {
+                  value = el.value;
+                }
+              } else if (el instanceof HTMLTextAreaElement) {
+                value = el.value;
+              } else if (el instanceof HTMLSelectElement) {
+                value = el.value;
+              }
+
+              let checked: boolean | undefined;
+              if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
+                checked = el.checked;
+              }
+
+              let disabled: boolean | undefined;
+              if (
+                el instanceof HTMLButtonElement ||
+                el instanceof HTMLInputElement ||
+                el instanceof HTMLSelectElement ||
+                el instanceof HTMLTextAreaElement
+              ) {
+                disabled = el.disabled;
+              }
+
+              ref += 1;
+              const entry: RawSnapshotElement = { ref, tag, visible };
+              const role = el.getAttribute('role');
+              if (role) entry.role = role;
+              const type = el.getAttribute('type');
+              if (type) entry.type = type;
+              const text = trunc(el instanceof HTMLElement ? el.innerText : el.textContent, textMax);
+              if (text) entry.text = text;
+              if (el.id) entry.id = el.id;
+              if (testId) entry.testId = testId;
+              const name = el.getAttribute('name');
+              if (name) entry.name = name;
+              const cls = trunc(el.getAttribute('class'), attrMax);
+              if (cls) entry.cls = cls;
+              const placeholder = el.getAttribute('placeholder');
+              if (placeholder) entry.placeholder = placeholder;
+              const ariaLabel = el.getAttribute('aria-label');
+              if (ariaLabel) entry.ariaLabel = ariaLabel;
+              if (tag === 'a') {
+                const href = trunc(el.getAttribute('href'), attrMax);
+                if (href) entry.href = href;
+              }
+              const vtrunc = trunc(value, attrMax);
+              if (vtrunc !== undefined) entry.value = vtrunc;
+              if (checked !== undefined) entry.checked = checked;
+              if (disabled !== undefined) entry.disabled = disabled;
+              if (rect) {
+                entry.rect = {
+                  x: Math.round(rect.x),
+                  y: Math.round(rect.y),
+                  w: Math.round(rect.width),
+                  h: Math.round(rect.height),
+                };
+              }
+              out.push(entry);
+            }
+            node = walker.nextNode();
+          }
+
+          return { elements: out, truncated };
+        },
+        { cap: SNAPSHOT_NODE_CAP, textMax: SNAPSHOT_TEXT_MAX, attrMax: SNAPSHOT_ATTR_MAX },
+      ),
     ]);
-    return { url: page.url(), title, ariaTree };
+
+    const elements: SnapshotElement[] = isRawWalkResult(rawWalk)
+      ? rawWalk.elements.filter(isRawSnapshotElement).map(toSnapshotElement)
+      : [];
+    const truncated = isRawWalkResult(rawWalk) ? rawWalk.truncated : false;
+    return { url: page.url(), title, ariaTree, elements, truncated };
   }
 
   async runA11yCheck(): Promise<A11yIssue[]> {

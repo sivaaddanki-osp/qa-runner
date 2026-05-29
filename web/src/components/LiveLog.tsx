@@ -42,7 +42,14 @@ export default function LiveLog({ lines, running }: { lines: LogLine[]; running:
       </div>
       <div className="log-scroll flex-1 overflow-y-auto p-3 font-mono text-[11px] leading-[1.7]">
         {lines.length === 0 && (
-          <span className="text-fg-subtle">Waiting for output...</span>
+          <div className="space-y-2">
+            <span className="text-fg-subtle">Waiting for output…</span>
+            <p className="text-fg-subtle/35 text-[10px] italic leading-relaxed pt-1">
+              {running
+                ? 'Counting electrons… tests are running.'
+                : '"If debugging is removing bugs, then programming is putting them in." — Dijkstra'}
+            </p>
+          </div>
         )}
         {lines.map((line, i) => (
           <div key={i} className="flex gap-2 hover:bg-surface/40 px-1 rounded">

@@ -1,4 +1,10 @@
-import type { DeviceProfile, NetworkProfile, A11yIssue, UISnapshot } from '../types.js';
+import type {
+  DeviceProfile,
+  NetworkProfile,
+  A11yIssue,
+  UISnapshot,
+  PageSnapshot,
+} from '../types.js';
 
 export interface IBrowserEngine {
   launch(
@@ -20,6 +26,7 @@ export interface IBrowserEngine {
   getPageSource(): Promise<string>;
   getPageUrl(): string;
   getAriaSnapshot(): Promise<UISnapshot>;
+  getPageSnapshot(): Promise<PageSnapshot>;
   runA11yCheck(): Promise<A11yIssue[]>;
   close(): Promise<void>;
 }
