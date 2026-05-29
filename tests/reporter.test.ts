@@ -3,7 +3,14 @@ import { mkdirSync, rmSync, readFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { generateHtmlReport } from '../src/reporter/html-reporter.js';
 import { generateJsonReport, getExitCode } from '../src/reporter/json-reporter.js';
-import type { RunReport, TestSuite, SuiteResult, TestResult, TestCase, TestStep } from '../src/types.js';
+import type {
+  RunReport,
+  TestSuite,
+  SuiteResult,
+  TestResult,
+  TestCase,
+  TestStep,
+} from '../src/types.js';
 
 const TMP = join(process.cwd(), '.tmp-test-reporter');
 
@@ -28,7 +35,12 @@ function makeSuite(): TestSuite {
 function makePassResult(suite: TestSuite): TestResult {
   return {
     test: suite.tests[0],
-    device: { name: 'Desktop Chrome', viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false },
+    device: {
+      name: 'Desktop Chrome',
+      viewport: { width: 1280, height: 800 },
+      isMobile: false,
+      hasTouch: false,
+    },
     status: 'pass',
     steps: [{ step: makeStep('Assert: visible'), status: 'pass', duration: 100 }],
     duration: 100,
@@ -55,8 +67,12 @@ function makeFailResult(suite: TestSuite): TestResult {
 function makeReport(passed: number, failed: number): RunReport {
   const suite = makeSuite();
   const results: TestResult[] = [
-    ...Array(passed).fill(null).map(() => makePassResult(suite)),
-    ...Array(failed).fill(null).map(() => makeFailResult(suite)),
+    ...Array(passed)
+      .fill(null)
+      .map(() => makePassResult(suite)),
+    ...Array(failed)
+      .fill(null)
+      .map(() => makeFailResult(suite)),
   ];
 
   const suiteResult: SuiteResult = {
@@ -73,7 +89,14 @@ function makeReport(passed: number, failed: number): RunReport {
     runId: 'abc12345',
     timestamp: '2026-03-29T00:00:00.000Z',
     engine: 'playwright',
-    devices: [{ name: 'Desktop Chrome', viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false }],
+    devices: [
+      {
+        name: 'Desktop Chrome',
+        viewport: { width: 1280, height: 800 },
+        isMobile: false,
+        hasTouch: false,
+      },
+    ],
     suites: [suiteResult],
     totalPassed: passed,
     totalFailed: failed,
@@ -82,8 +105,12 @@ function makeReport(passed: number, failed: number): RunReport {
   };
 }
 
-beforeEach(() => { mkdirSync(TMP, { recursive: true }); });
-afterEach(() => { rmSync(TMP, { recursive: true, force: true }); });
+beforeEach(() => {
+  mkdirSync(TMP, { recursive: true });
+});
+afterEach(() => {
+  rmSync(TMP, { recursive: true, force: true });
+});
 
 // ---------------------------------------------------------------------------
 // getExitCode

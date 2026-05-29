@@ -21,7 +21,7 @@ interface CachedAuthState {
 function parseCachedAuthState(raw: unknown): CachedAuthState | null {
   if (typeof raw !== 'object' || raw === null) return null;
   if (!('cookies' in raw) || !('origins' in raw)) return null;
-  const obj = raw as { cookies: unknown; origins: unknown };
+  const obj = raw as Record<string, unknown>;
   if (!Array.isArray(obj.cookies) || !Array.isArray(obj.origins)) return null;
   return raw as CachedAuthState;
 }

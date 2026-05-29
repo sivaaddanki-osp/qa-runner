@@ -80,6 +80,6 @@ export function callClaude(prompt: string, imageBase64?: string): Promise<string
   try {
     return Promise.resolve(callClaudeSync(prompt, imageBase64));
   } catch (err) {
-    return Promise.reject(err);
+    return Promise.reject(err instanceof Error ? err : new Error(String(err)));
   }
 }

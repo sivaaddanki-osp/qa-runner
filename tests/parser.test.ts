@@ -215,7 +215,10 @@ describe('parseMarkdownFile', () => {
   });
 
   it('falls back to filename as suite name when frontmatter suite missing', () => {
-    writeFileSync(join(TMP, 'checkout.qa.md'), `---\nbase_url: https://x.com\n---\n\n## Test: T\n\n- Navigate to /\n`);
+    writeFileSync(
+      join(TMP, 'checkout.qa.md'),
+      `---\nbase_url: https://x.com\n---\n\n## Test: T\n\n- Navigate to /\n`,
+    );
     const suite = parseMarkdownFile(join(TMP, 'checkout.qa.md'), 'checkout');
     expect(suite.name).toBe('checkout');
   });
@@ -322,10 +325,7 @@ describe('resolveInput — folder', () => {
   });
 
   it('merges global config.yml into each suite', () => {
-    writeFileSync(
-      join(TMP, '.qa', 'config.yml'),
-      'base_url: https://global.example.com\n',
-    );
+    writeFileSync(join(TMP, '.qa', 'config.yml'), 'base_url: https://global.example.com\n');
     const { suites } = resolveInput(join(TMP, '.qa'));
     // Login Suite has its own base_url — it should win over global
     const loginSuite = suites.find((s) => s.route === 'auth');

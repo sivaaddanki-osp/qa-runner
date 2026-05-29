@@ -53,6 +53,13 @@ module.exports = {
     'no-restricted-syntax': ['error', 'LabeledStatement', 'WithStatement'],
     'no-await-in-loop': 'off', // sequential browser steps need await-in-loop
     'class-methods-use-this': 'off',
+
+    // @typescript-eslint v8 renamed these rules. airbnb-typescript/base still
+    // references the old names, causing "rule not found" errors. Turn off the
+    // legacy names so the extends chain doesn't break; the v8 equivalents
+    // (@typescript-eslint/only-throw-error) are enforced via recommended.
+    '@typescript-eslint/no-throw-literal': 'off',
+    '@typescript-eslint/lines-between-class-members': 'off',
   },
   settings: {
     'import/resolver': {
