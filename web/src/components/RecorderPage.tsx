@@ -319,15 +319,15 @@ export default function RecorderPage() {
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-6rem)] gap-3">
+    <div className="flex flex-col flex-1 min-h-0 gap-3 p-3 md:p-4 overflow-y-auto md:overflow-hidden">
       {/* Controls bar */}
       <div className="shrink-0 bg-surface border border-border rounded-lg p-4">
         {status === 'idle' ? (
           <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <input
                 type="url"
-                className="flex-1 bg-surface-2 border border-border-strong text-fg text-sm rounded px-3 py-1.5 focus:outline-none focus:border-accent font-mono"
+                className="flex-1 min-w-48 bg-surface-2 border border-border-strong text-fg text-sm rounded px-3 py-1.5 focus:outline-none focus:border-accent font-mono"
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
                 placeholder="https://your-app.com"
@@ -342,7 +342,7 @@ export default function RecorderPage() {
             <label className="flex items-center gap-2 cursor-pointer w-fit">
               <input
                 type="checkbox"
-                className="w-3.5 h-3.5 rounded accent-violet-500"
+                className="w-3.5 h-3.5 rounded accent-accent"
                 checked={disableCors}
                 onChange={(e) => setDisableCors(e.target.checked)}
               />
@@ -350,7 +350,7 @@ export default function RecorderPage() {
             </label>
           </div>
         ) : (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {status === 'starting' && (
               <>
                 <div className="w-4 h-4 rounded-full border-2 border-accent/30 border-t-accent animate-spin shrink-0" />
@@ -376,12 +376,12 @@ export default function RecorderPage() {
                   placeholder="https://your-app.com"
                 />
                 <span className="flex items-center gap-1.5 text-xs text-danger shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-ping" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-danger animate-ping" />
                   Recording
                 </span>
                 <button
                   onClick={() => void handleStop()}
-                  className="shrink-0 px-4 py-1.5 rounded-lg bg-red-900/40 hover:bg-red-900/60 border border-red-800 text-danger text-sm font-medium transition-colors"
+                  className="shrink-0 px-4 py-1.5 rounded-lg bg-danger-soft hover:bg-danger/20 border border-danger/40 text-danger text-sm font-medium transition-colors"
                 >
                   ■ Stop
                 </button>
@@ -414,9 +414,9 @@ export default function RecorderPage() {
           </div>
         </div>
       ) : (
-        <div className="flex-1 flex gap-3 min-h-0">
+        <div className="flex-1 flex flex-col md:flex-row gap-3 min-h-0">
           {/* Left: live browser screenshot */}
-          <div className="flex-1 bg-surface border border-border rounded-lg overflow-hidden flex flex-col min-w-0">
+          <div className="flex-1 min-h-[45dvh] md:min-h-0 bg-surface border border-border rounded-lg overflow-hidden flex flex-col min-w-0">
             <div className="shrink-0 px-3 py-2 border-b border-border flex items-center gap-2">
               <span className="text-xs text-fg-subtle font-medium">Browser</span>
               {status === 'recording' && (
@@ -462,7 +462,7 @@ export default function RecorderPage() {
           </div>
 
           {/* Right: steps + generated output */}
-          <div className="w-80 shrink-0 flex flex-col gap-3 min-h-0">
+          <div className="w-full md:w-80 md:shrink-0 flex flex-col gap-3 min-h-0">
             {/* Steps list */}
             <div
               className="bg-surface border border-border rounded-lg overflow-hidden flex flex-col"
@@ -537,7 +537,7 @@ export default function RecorderPage() {
                   <span className="text-xs text-fg-subtle">· editable</span>
                 </div>
                 <textarea
-                  className="w-full p-3 font-mono text-xs text-fg-muted bg-transparent resize-none focus:outline-none focus:ring-1 focus:ring-inset focus:ring-violet-700"
+                  className="w-full p-3 font-mono text-xs text-fg-muted bg-transparent resize-none focus:outline-none focus:ring-1 focus:ring-inset focus:ring-accent/60"
                   rows={10}
                   value={content}
                   onChange={(e) => { setContent(e.target.value); setSaved(false); }}
@@ -552,7 +552,7 @@ export default function RecorderPage() {
                     onClick={handleCopy}
                     className={`w-full py-1.5 rounded text-xs font-medium transition-colors ${
                       copied
-                        ? 'bg-green-800/60 text-success'
+                        ? 'bg-success-soft text-success'
                         : 'bg-surface-2 hover:bg-surface-3 text-fg-muted border border-border-strong hover:border-border-strong'
                     }`}
                   >
@@ -570,7 +570,7 @@ export default function RecorderPage() {
                       onClick={() => void handleSave()}
                       className={`shrink-0 px-3 py-1.5 rounded text-xs font-semibold transition-colors ${
                         saved
-                          ? 'bg-green-800/60 text-success'
+                          ? 'bg-success-soft text-success'
                           : 'bg-accent hover:bg-accent-hover text-white'
                       }`}
                     >

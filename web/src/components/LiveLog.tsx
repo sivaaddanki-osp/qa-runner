@@ -6,9 +6,9 @@ import type { LogLine } from '@/types/qa-runner';
 function colorText(text: string): string {
   if (text.includes('✓')) return 'text-success';
   if (text.includes('✗')) return 'text-danger';
-  if (text.includes('⚡')) return 'text-amber-400';
+  if (text.includes('⚡')) return 'text-warning';
   if (text.includes('[claude')) return 'text-accent';
-  if (text.includes('[navigate]') || text.includes('Navigate')) return 'text-sky-400';
+  if (text.includes('[navigate]') || text.includes('Navigate')) return 'text-sky-600 dark:text-sky-400';
   if (text.includes('→')) return 'text-fg-muted';
   if (text.includes('—') && text.includes('skipped')) return 'text-fg-subtle';
   if (text.startsWith('[watch]')) return 'text-cyan-400';
@@ -35,7 +35,7 @@ export default function LiveLog({ lines, running }: { lines: LogLine[]; running:
         </div>
         {running && (
           <span className="flex items-center gap-1.5 text-[11px] text-accent font-medium">
-            <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
+            <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
             running
           </span>
         )}

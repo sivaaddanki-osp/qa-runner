@@ -75,6 +75,24 @@ export interface TestSuite {
   tests: TestCase[];
 }
 
+// How an assert step was categorized by the parse-time classifier.
+export type AssertClass =
+  | 'text-present'
+  | 'text-absent'
+  | 'url-contains'
+  | 'element-state'
+  | 'count'
+  | 'semantic'
+  | 'visual';
+
+// Per-step wall-clock breakdown emitted by the runner.
+export interface StepPhases {
+  actionMs?: number;
+  snapshotMs?: number;
+  apiMs?: number;
+  detMs?: number;
+}
+
 export interface StepResult {
   step: TestStep;
   status: TestStatus;
@@ -85,6 +103,13 @@ export interface StepResult {
   duration: number;
   claudeExplanation?: string;
   healed?: boolean;
+  phases?: StepPhases;
+  resolvedBy?: 'det' | 'ai';
+  assertClass?: AssertClass;
+  // Deterministic verdict is final: when the AI second opinion disagrees with a
+  // det-fail, the step stays failed and is flagged for human review.
+  needsReview?: boolean;
+  secondOpinion?: string;
 }
 
 export interface TestResult {
@@ -133,6 +158,37 @@ export interface SuiteResult {
   duration: number;
 }
 
+// Run-level telemetry (snake_case keys match stats.json / docs/PERF-ROADMAP.md).
+export interface RunStats {
+  runId: string;
+  duration_ms: number;
+  claude: {
+    calls: number;
+    cache_read_tokens: number;
+    cache_creation_tokens: number;
+    input_tokens: number;
+    output_tokens: number;
+    by_tier: { haiku: number; sonnet: number };
+  };
+  asserts: {
+    total: number;
+    resolved_deterministic: number;
+    resolved_ai: number;
+    escalated_after_det_fail: number;
+    det_mismatch: number;
+  };
+  browser: {
+    launches: number;
+    contexts_created: number;
+    avg_context_setup_ms: number;
+  };
+  classifier: {
+    cache_hits: number;
+    cache_misses: number;
+    classify_ms: number;
+  };
+}
+
 export interface RunReport {
   runId: string;
   timestamp: string;
@@ -144,6 +200,7 @@ export interface RunReport {
   totalSkipped: number;
   duration: number;
   baselineDir?: string;
+  stats?: RunStats;
 }
 
 // ── SSE event types (web-only) ────────────────────────────────────────────────

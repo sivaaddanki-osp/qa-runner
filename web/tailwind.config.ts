@@ -31,6 +31,16 @@ const config: Config = {
         warning: 'rgb(var(--color-warning) / <alpha-value>)',
         'warning-soft': 'rgb(var(--color-warning-soft) / <alpha-value>)',
       },
+      // Named editorial type scale — use these instead of ad-hoc text-[Npx]
+      fontSize: {
+        micro: ['0.625rem', { lineHeight: '0.875rem', letterSpacing: '0.02em' }],
+        caption: ['0.6875rem', { lineHeight: '1rem', letterSpacing: '0.01em' }],
+        label: ['0.75rem', { lineHeight: '1.125rem' }],
+        body: ['0.8125rem', { lineHeight: '1.25rem' }],
+        title: ['0.9375rem', { lineHeight: '1.375rem', letterSpacing: '-0.01em' }],
+        display: ['1.25rem', { lineHeight: '1.625rem', letterSpacing: '-0.02em' }],
+        'display-lg': ['1.75rem', { lineHeight: '2.125rem', letterSpacing: '-0.025em' }],
+      },
       transitionTimingFunction: {
         premium: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
       },
@@ -75,6 +85,14 @@ const config: Config = {
           '0%': { backgroundPosition: '-200% 0' },
           '100%': { backgroundPosition: '200% 0' },
         },
+        'slide-in-left': {
+          '0%': { opacity: '0', transform: 'translateX(-12px)' },
+          '100%': { opacity: '1', transform: 'translateX(0)' },
+        },
+        'bar-grow': {
+          '0%': { transform: 'scaleX(0)' },
+          '100%': { transform: 'scaleX(1)' },
+        },
       },
       animation: {
         'fade-in': 'fade-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both',
@@ -85,6 +103,8 @@ const config: Config = {
         'glow-green': 'glow-green 2s ease-in-out infinite',
         'glow-red': 'glow-red 2s ease-in-out infinite',
         shimmer: 'shimmer 2.2s linear infinite',
+        'slide-in-left': 'slide-in-left 300ms cubic-bezier(0.2, 0.8, 0.2, 1) both',
+        'bar-grow': 'bar-grow 500ms cubic-bezier(0.2, 0.8, 0.2, 1) both',
       },
     },
   },

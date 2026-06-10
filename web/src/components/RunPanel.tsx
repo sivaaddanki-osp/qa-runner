@@ -144,7 +144,7 @@ export default function RunPanel({
                   <label key={key} className="flex items-center gap-2.5 cursor-pointer group py-0.5">
                     <input
                       type="checkbox"
-                      className="w-3.5 h-3.5 rounded accent-violet-500"
+                      className="w-3.5 h-3.5 rounded accent-accent"
                       checked={!!options[key]}
                       onChange={(e) => toggle(key, e.target.checked)}
                       disabled={running}
@@ -159,7 +159,7 @@ export default function RunPanel({
                 <label className="flex items-center gap-2.5 cursor-pointer group flex-1">
                   <input
                     type="checkbox"
-                    className="w-3.5 h-3.5 rounded accent-violet-500"
+                    className="w-3.5 h-3.5 rounded accent-accent"
                     checked={watchMode}
                     onChange={(e) => onWatchToggle(e.target.checked)}
                     disabled={running}
@@ -168,7 +168,7 @@ export default function RunPanel({
                 </label>
                 {watchMode && running && (
                   <span className="flex items-center gap-1 text-xs text-accent">
-                    <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-ping" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent animate-ping" />
                     watching
                   </span>
                 )}
@@ -185,7 +185,7 @@ export default function RunPanel({
                 ) : (
                   <button
                     onClick={onStop}
-                    className="w-full py-2.5 rounded-lg bg-red-700 hover:bg-red-600 text-white font-semibold text-sm transition-all active:scale-[0.98]"
+                    className="w-full py-2.5 rounded-lg bg-danger hover:bg-danger/85 text-white font-semibold text-sm transition-all active:scale-[0.98]"
                   >
                     ■ Stop
                   </button>

@@ -17,7 +17,8 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="max-w-lg space-y-6">
+    <div className="flex-1 overflow-y-auto">
+      <div className="max-w-lg px-4 sm:px-6 py-6 space-y-6">
       <div>
         <h1 className="text-2xl font-serif font-semibold text-fg tracking-tight">Settings</h1>
         <p className="text-sm text-fg-subtle mt-2 leading-relaxed">
@@ -45,7 +46,7 @@ export default function SettingsPage() {
             onClick={handleSave}
             className={`px-5 py-2.5 rounded-lg text-sm font-semibold transition-all active:scale-[0.98] ${
               saved
-                ? 'bg-green-700 text-white'
+                ? 'bg-success text-white'
                 : 'bg-accent hover:bg-accent-hover text-white shadow-subtle hover:shadow-card'
             }`}
           >
@@ -61,6 +62,7 @@ export default function SettingsPage() {
           <p>Claude evaluates assertions using the page&apos;s accessibility tree — no selectors needed.</p>
           <p>When a step fails, the self-healer proposes a fix and asks for your permission before applying it.</p>
         </div>
+      </div>
       </div>
     </div>
   );

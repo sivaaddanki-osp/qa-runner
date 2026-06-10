@@ -8,6 +8,7 @@ import ProgressBar from './ProgressBar';
 import ScreenshotModal from './ScreenshotModal';
 import FilterTabs from './FilterTabs';
 import AIGeneratorModal from './AIGeneratorModal';
+import { screenshotUrl } from '@/lib/screenshot-url';
 import type { SSEEvent, RunOptions, RunReport, TestResult, LogLine } from '@/types/qa-runner';
 import type { HistoryEntry } from '@/app/api/run/history/route';
 
@@ -65,10 +66,10 @@ const RUN_LOADING_MESSAGES = [
 ];
 
 const TYPE_COLORS: Record<string, string> = {
-  navigate: 'bg-sky-900/60 text-sky-300 border-sky-700/50',
-  click:    'bg-violet-900/60 text-accent border-violet-700/50',
-  fill:     'bg-blue-900/60 text-blue-300 border-blue-700/50',
-  assert:   'bg-green-900/60 text-success border-success/50/50',
+  navigate: 'bg-accent-soft/60 text-accent border-accent/30',
+  click:    'bg-accent-soft text-accent border-accent/40',
+  fill:     'bg-accent-soft/60 text-accent border-accent/30',
+  assert:   'bg-success-soft text-success border-success/40',
   screenshot:'bg-surface-2 text-fg-muted border-border-strong',
   step:     'bg-surface-2 text-fg-subtle border-border-strong',
 };
@@ -129,6 +130,14 @@ export default function RunPage() {
   const [consoleOpen, setConsoleOpen] = useState(true);
   const [browserPx, setBrowserPx] = useState(420);
   const browserPxRef = useRef(420);
+  // Whole config column: slim strip at lg+, slide-in drawer below lg
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [configDrawerOpen, setConfigDrawerOpen] = useState(false);
+
+  // Console takes too much of a small screen — start it closed below md
+  useEffect(() => {
+    if (!window.matchMedia('(min-width: 768px)').matches) setConsoleOpen(false);
+  }, []);
 
   // refs
   const esRef = useRef<EventSource | null>(null);
@@ -383,10 +392,8 @@ export default function RunPage() {
         break;
 
       case 'live_screenshot': {
-        const path = event.screenshotPath
-          .replace(/\\/g, '/')
-          .split('.qa-output/')[1];
-        if (path) setLiveScreenshotUrl(`/api/screenshots/${path}`);
+        const url = screenshotUrl(event.screenshotPath);
+        if (url) setLiveScreenshotUrl(url);
         break;
       }
 
@@ -772,9 +779,87 @@ export default function RunPage() {
   const showRecorder = recStatus !== 'idle';
 
   return (
-    <div className="flex gap-4 h-[calc(100vh-6rem)]">
-      {/* ── Left sidebar ── */}
-      <div className="w-72 shrink-0 flex flex-col gap-3 overflow-y-auto premium-scroll">
+    <div className="flex flex-col lg:flex-row gap-3 lg:gap-4 flex-1 min-h-0 overflow-y-auto lg:overflow-hidden p-3 lg:p-4">
+      {/* ── Mobile/tablet toolbar (config drawer trigger) ── */}
+      <div className="lg:hidden shrink-0 flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => setConfigDrawerOpen(true)}
+          className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-border-strong text-fg-muted hover:text-fg hover:border-accent text-sm font-medium transition-colors"
+        >
+          ⚙ Config
+        </button>
+        {runStatus === 'running' && (
+          <span className="flex items-center gap-1.5 text-xs text-accent">
+            <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
+            running
+          </span>
+        )}
+        {totalCount > 0 && (
+          <span className="ml-auto text-xs text-fg-subtle font-mono">
+            <span className="text-success">{passedCount}✓</span>{' '}
+            <span className="text-danger">{failedCount}✗</span>
+          </span>
+        )}
+      </div>
+
+      {/* Backdrop for the config drawer (below lg) */}
+      {configDrawerOpen && (
+        <button
+          type="button"
+          aria-label="Close configuration"
+          onClick={() => setConfigDrawerOpen(false)}
+          className="lg:hidden fixed inset-0 z-40 bg-black/50 animate-fade-in motion-reduce:animate-none"
+        />
+      )}
+
+      {/* ── Left sidebar: static column at lg+, slide-in drawer below ── */}
+      <div
+        className={`flex flex-col min-h-0
+          max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-50 max-lg:w-80 max-lg:max-w-[85vw]
+          max-lg:bg-app max-lg:border-r max-lg:border-border max-lg:p-3
+          max-lg:transition-transform max-lg:duration-200 max-lg:ease-premium motion-reduce:max-lg:transition-none
+          ${configDrawerOpen ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full'}
+          lg:shrink-0 lg:transition-[width] lg:duration-200 lg:ease-premium
+          ${sidebarCollapsed ? 'lg:w-11' : 'lg:w-72'}`}
+      >
+        {/* Collapsed strip (lg+ only) */}
+        <button
+          type="button"
+          onClick={() => setSidebarCollapsed(false)}
+          title="Expand panel"
+          className={`hidden ${sidebarCollapsed ? 'lg:flex' : 'lg:hidden'} flex-col items-center gap-3 py-3 h-full rounded-xl border border-border bg-surface text-fg-subtle hover:text-fg hover:border-accent/50 transition-colors`}
+        >
+          <span className="text-[11px]">⟩</span>
+          <span className="text-[10px] font-mono uppercase tracking-widest [writing-mode:vertical-rl]">
+            Config
+          </span>
+        </button>
+
+        <div
+          className={`flex flex-col gap-3 overflow-y-auto premium-scroll flex-1 min-h-0 ${
+            sidebarCollapsed ? 'lg:hidden' : ''
+          }`}
+        >
+          {/* Panel header: collapse (lg) / close drawer (below lg) */}
+          <div className="flex items-center justify-end -mb-2">
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              title="Collapse panel"
+              className="hidden lg:block text-[10px] text-fg-subtle hover:text-fg-muted transition-colors px-1.5 py-0.5"
+            >
+              ⟨ hide
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfigDrawerOpen(false)}
+              title="Close"
+              className="lg:hidden text-fg-subtle hover:text-fg-muted transition-colors px-1.5 py-0.5 text-sm"
+            >
+              ✕
+            </button>
+          </div>
         <RunPanel
           onStart={handleStartWithLog}
           onStop={handleStop}
@@ -795,7 +880,7 @@ export default function RunPage() {
             <span className="flex items-center gap-2">
               {recStatus === 'recording' && (
                 <span className="flex items-center gap-1.5 text-xs text-danger">
-                  <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-ping" />
+                  <span className="w-1.5 h-1.5 rounded-full bg-danger animate-ping" />
                   {recSteps.length} steps
                 </span>
               )}
@@ -824,7 +909,7 @@ export default function RunPage() {
                   disabled={recStatus === 'recording'}
                 />
                 <label className="flex items-center gap-2.5 cursor-pointer">
-                  <input type="checkbox" className="w-3.5 h-3.5 rounded accent-violet-500"
+                  <input type="checkbox" className="w-3.5 h-3.5 rounded accent-accent"
                     checked={recDisableCors} onChange={e => setRecDisableCors(e.target.checked)}
                     disabled={recStatus === 'recording'} />
                   <span className="text-sm text-fg-muted">Disable CORS</span>
@@ -837,7 +922,7 @@ export default function RunPage() {
                 )}
                 {recStatus === 'recording' && (
                   <button onClick={handleRecordStop}
-                    className="w-full py-2 rounded-lg bg-danger-soft hover:bg-red-900/50 border border-red-800 text-danger text-sm font-medium transition-colors">
+                    className="w-full py-2 rounded-lg bg-danger-soft hover:bg-danger/20 border border-danger/40 text-danger text-sm font-medium transition-colors">
                     ■ Stop Recording
                   </button>
                 )}
@@ -849,7 +934,7 @@ export default function RunPage() {
                       value={recSavePath} onChange={e => { setRecSavePath(e.target.value); setRecSaved(false); }} placeholder="recorded.qa.md" />
                     <div className="flex gap-2">
                       <button onClick={handleRecordSave}
-                        className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-colors ${recSaved ? 'bg-success-soft border border-green-800 text-success' : 'bg-accent hover:bg-accent-hover text-white'}`}>
+                        className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-colors ${recSaved ? 'bg-success-soft border border-success/40 text-success' : 'bg-accent hover:bg-accent-hover text-white'}`}>
                         {recSaved ? '✓ Saved' : 'Save'}
                       </button>
                       <button onClick={() => { setRecStatus('idle'); setRecSteps([]); recStepsRef.current = []; setRecContent(null); setRecSaved(false); setRecSaveError(null); setRecScreenshotUrl(null); recSessionIdRef.current = null; }}
@@ -871,15 +956,17 @@ export default function RunPage() {
           </div>
         )}
         {runStatus === 'done' && totalCount > 0 && (
-          <div className={`rounded-xl border p-4 text-sm font-semibold flex items-center gap-2.5 shadow-subtle animate-scale-in ${
-            failedCount === 0 ? 'bg-success-soft border-success/40 text-success' : 'bg-danger-soft border-danger/40 text-danger'
+          <div className={`rounded-xl border p-4 text-sm font-semibold flex items-center gap-2.5 shadow-subtle motion-reduce:animate-none ${
+            failedCount === 0
+              ? 'bg-success-soft border-success/40 text-success animate-glow-green'
+              : 'bg-danger-soft border-danger/40 text-danger animate-glow-red'
           }`}>
             <span className="text-lg">{failedCount === 0 ? '✓' : '✗'}</span>
             <span className="font-serif tracking-tight">{failedCount === 0 ? 'All tests passed' : `${failedCount} test${failedCount !== 1 ? 's' : ''} failed`}</span>
           </div>
         )}
         {runStatus === 'error' && (
-          <div className="rounded-xl border border-red-800/50 bg-red-950/20 p-4 text-sm text-danger flex items-center gap-2.5">
+          <div className="rounded-[10px] border border-danger/40 bg-danger-soft p-4 text-sm text-danger flex items-center gap-2.5">
             <span className="text-base">✗</span>
             Run failed — check that the test file path is correct and the CLI is working
           </div>
@@ -902,23 +989,23 @@ export default function RunPage() {
               {history.length === 0 ? (
                 <div className="p-4 text-xs text-fg-subtle">No runs yet</div>
               ) : history.map(entry => (
-                <div key={entry.runId} className="px-3 py-2.5 border-b border-border/50 last:border-0 hover:bg-surface-2/30 transition-colors">
+                <div key={entry.runId} className="px-3 py-2.5 border-b border-border/50 last:border-0 hover:bg-surface-2/30 hover:pl-4 transition-all ease-premium">
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-xs text-fg-muted font-mono truncate max-w-[120px]">{entry.filePath}</span>
                     <span className="text-xs text-fg-subtle">{relativeTime(entry.timestamp)}</span>
                   </div>
                   <div className="flex items-center gap-2 text-xs">
-                    <span className="text-green-500">{entry.passed}✓</span>
-                    <span className="text-red-500">{entry.failed}✗</span>
+                    <span className="text-success">{entry.passed}✓</span>
+                    <span className="text-danger">{entry.failed}✗</span>
                     {entry.skipped > 0 && <span className="text-fg-subtle">{entry.skipped}—</span>}
                     <span className="text-fg-subtle ml-auto">{(entry.durationMs / 1000).toFixed(1)}s</span>
                   </div>
                   {/* mini bar */}
                   {entry.total > 0 && (
                     <div className="mt-1.5 flex h-1 rounded overflow-hidden bg-surface-2">
-                      {entry.passed > 0 && <div className="bg-green-500" style={{ width: `${(entry.passed/entry.total)*100}%` }} />}
-                      {entry.failed > 0 && <div className="bg-red-500" style={{ width: `${(entry.failed/entry.total)*100}%` }} />}
-                      {entry.skipped > 0 && <div className="bg-yellow-600" style={{ width: `${(entry.skipped/entry.total)*100}%` }} />}
+                      {entry.passed > 0 && <div className="bg-success" style={{ width: `${(entry.passed/entry.total)*100}%` }} />}
+                      {entry.failed > 0 && <div className="bg-danger" style={{ width: `${(entry.failed/entry.total)*100}%` }} />}
+                      {entry.skipped > 0 && <div className="bg-warning" style={{ width: `${(entry.skipped/entry.total)*100}%` }} />}
                     </div>
                   )}
                 </div>
@@ -926,34 +1013,36 @@ export default function RunPage() {
             </div>
           )}
         </div>
+        </div>
       </div>
 
       {/* ── Right panel ── */}
-      <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+      <div className="flex-1 flex flex-col lg:overflow-hidden min-h-0">
 
         {/* Main content row: sticky browser + scrollable content */}
-        <div className="flex-1 flex overflow-hidden min-h-0">
+        <div className="flex-1 flex flex-col lg:flex-row lg:overflow-hidden min-h-0">
 
           {/* Browser column — sticky, never scrolls, only shown when screenshot available */}
           {liveScreenshotUrl && !showRecorder && (
             <>
               <div
-                className="shrink-0 flex flex-col overflow-hidden border-r border-border bg-surface"
-                style={{ width: browserPx }}
+                className="shrink-0 flex flex-col overflow-hidden bg-surface border-b lg:border-b-0 lg:border-r border-border
+                  w-full h-64 md:h-80 lg:h-auto lg:w-[var(--browser-w)] lg:max-w-[60%]"
+                style={{ '--browser-w': `${browserPx}px` } as React.CSSProperties}
               >
                 {/* Browser chrome */}
                 <div className="shrink-0 px-3 py-2 border-b border-border flex items-center gap-2 bg-surface-2/30">
                   <div className="flex gap-1">
-                    <span className={`w-2.5 h-2.5 rounded-full ${runStatus === 'running' ? 'bg-red-500/70' : 'bg-fg-subtle/20'}`} />
-                    <span className={`w-2.5 h-2.5 rounded-full ${runStatus === 'running' ? 'bg-amber-500/70' : 'bg-fg-subtle/20'}`} />
-                    <span className={`w-2.5 h-2.5 rounded-full ${runStatus === 'running' ? 'bg-green-500/70' : 'bg-fg-subtle/20'}`} />
+                    <span className={`w-2.5 h-2.5 rounded-full ${runStatus === 'running' ? 'bg-danger/70' : 'bg-fg-subtle/20'}`} />
+                    <span className={`w-2.5 h-2.5 rounded-full ${runStatus === 'running' ? 'bg-warning/70' : 'bg-fg-subtle/20'}`} />
+                    <span className={`w-2.5 h-2.5 rounded-full ${runStatus === 'running' ? 'bg-success/70' : 'bg-fg-subtle/20'}`} />
                   </div>
                   <span className="text-xs text-fg-subtle font-serif font-medium ml-1">
                     {runStatus === 'running' ? 'Live Browser' : 'Final State'}
                   </span>
                   {runStatus === 'running' ? (
                     <span className="ml-auto flex items-center gap-1.5 text-[10px] text-accent">
-                      <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
                       streaming
                     </span>
                   ) : (
@@ -980,9 +1069,9 @@ export default function RunPage() {
                 </div>
               </div>
 
-              {/* Drag-resize handle */}
+              {/* Drag-resize handle (desktop only — width is breakpoint-driven below lg) */}
               <div
-                className="w-1 shrink-0 cursor-col-resize hover:bg-accent/50 active:bg-accent/70 transition-colors relative group"
+                className="hidden lg:block w-1 shrink-0 cursor-col-resize hover:bg-accent/50 active:bg-accent/70 transition-colors relative group"
                 onMouseDown={handleDividerMouseDown}
               >
                 <div className="absolute inset-y-0 -left-1 -right-1" />
@@ -992,16 +1081,16 @@ export default function RunPage() {
           )}
 
           {/* Content column */}
-          <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+          <div className="flex-1 flex flex-col lg:overflow-hidden min-h-0 max-lg:min-h-[50dvh]">
 
             {/* Heal approval modal overlay */}
             {healProposal && (
-              <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-8 animate-fade-in">
+              <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8 animate-fade-in">
                 <div className="bg-surface border border-border rounded-2xl shadow-pop max-w-lg w-full p-0 overflow-hidden" onClick={e => e.stopPropagation()}>
-                  <div className="px-6 py-5 border-b border-border bg-amber-950/20">
+                  <div className="px-6 py-5 border-b border-border bg-warning-soft/60">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-amber-900/40 border border-amber-700/50 flex items-center justify-center text-lg">
-                        <span className="text-amber-400">⚡</span>
+                      <div className="w-10 h-10 rounded-[10px] bg-warning-soft border border-warning/40 flex items-center justify-center text-lg">
+                        <span className="text-warning">⚡</span>
                       </div>
                       <div>
                         <h3 className="text-fg font-serif font-semibold text-base tracking-tight">Self-Heal Permission Required</h3>
@@ -1010,12 +1099,12 @@ export default function RunPage() {
                     </div>
                   </div>
                   <div className="px-6 py-5 space-y-4">
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="rounded-lg bg-red-950/40 border border-red-800/40 p-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="rounded-lg bg-danger-soft border border-danger/30 p-3">
                         <div className="text-danger text-[10px] mb-2 font-semibold uppercase tracking-wider">Original (failed)</div>
                         <code className="text-danger text-xs font-mono leading-relaxed break-words">{healProposal.original}</code>
                       </div>
-                      <div className="rounded-lg bg-green-950/40 border border-green-800/40 p-3">
+                      <div className="rounded-lg bg-success-soft border border-success/30 p-3">
                         <div className="text-success text-[10px] mb-2 font-semibold uppercase tracking-wider">Proposed fix</div>
                         <code className="text-success text-xs font-mono leading-relaxed break-words">{healProposal.healed}</code>
                       </div>
@@ -1026,7 +1115,7 @@ export default function RunPage() {
                     <label className="flex items-center gap-2 cursor-pointer flex-1 group">
                       <input
                         type="checkbox"
-                        className="w-3.5 h-3.5 rounded accent-green-500"
+                        className="w-3.5 h-3.5 rounded accent-success"
                         checked={healAutoSave}
                         onChange={(e) => setHealAutoSave(e.target.checked)}
                       />
@@ -1042,7 +1131,7 @@ export default function RunPage() {
                     <button
                       onClick={() => void handleHealProposalResponse('approve')}
                       disabled={healResponding}
-                      className="px-5 py-2 rounded-lg bg-green-700 hover:bg-green-600 text-white text-sm font-semibold transition-colors disabled:opacity-50 flex items-center gap-2"
+                      className="px-5 py-2 rounded-lg bg-success hover:bg-success/85 text-white text-sm font-semibold transition-colors disabled:opacity-50 flex items-center gap-2"
                     >
                       {healResponding ? (
                         <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -1058,8 +1147,8 @@ export default function RunPage() {
 
             {showRecorder ? (
               /* Recorder: full-height browser + steps panel */
-              <div className="flex-1 overflow-hidden p-3">
-                <div className="flex gap-3 h-full">
+              <div className="flex-1 lg:overflow-hidden p-3">
+                <div className="flex flex-col md:flex-row gap-3 h-full min-h-0">
                   {/* Live browser screenshot */}
                   <div className="flex-1 bg-surface border border-border rounded-lg overflow-hidden flex flex-col min-w-0">
                     <div className="shrink-0 px-3 py-2 border-b border-border flex items-center gap-2">
@@ -1096,7 +1185,7 @@ export default function RunPage() {
                   </div>
 
                   {/* Steps + generated content */}
-                  <div className="w-72 shrink-0 bg-surface border border-border rounded-lg flex flex-col overflow-hidden">
+                  <div className="w-full md:w-72 md:shrink-0 max-h-[45dvh] md:max-h-none bg-surface border border-border rounded-lg flex flex-col overflow-hidden">
                     <div className="shrink-0 px-4 py-3 border-b border-border flex items-center justify-between">
                       <span className="text-sm font-medium text-fg-muted">Recorded steps</span>
                       <span className="text-xs text-fg-subtle">{recSteps.length}</span>
@@ -1118,7 +1207,7 @@ export default function RunPage() {
                                 onDragStart={() => handleDragStart(i)}
                                 onDragOver={e => handleDragOver(e, i)}
                                 onDrop={handleDrop}
-                                className={`flex items-center gap-2 group rounded px-2 py-1.5 ${dragIdx === i ? 'bg-violet-900/30' : 'hover:bg-surface-2/60'}`}
+                                className={`flex items-center gap-2 group rounded px-2 py-1.5 ${dragIdx === i ? 'bg-accent-soft/60' : 'hover:bg-surface-2/60'}`}
                               >
                                 <span className="text-fg-subtle cursor-grab active:cursor-grabbing text-sm select-none">⠿</span>
                                 <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded border font-semibold uppercase tracking-wide ${TYPE_COLORS[recStepType(step.text)]}`}>
@@ -1176,7 +1265,7 @@ export default function RunPage() {
                             onClick={handleRecCopy}
                             className={`w-full py-1 rounded text-xs font-medium transition-colors ${
                               recCopied
-                                ? 'bg-green-800/60 text-success'
+                                ? 'bg-success-soft text-success'
                                 : 'bg-surface-2 hover:bg-surface-3 text-fg-muted border border-border-strong'
                             }`}
                           >
@@ -1200,7 +1289,7 @@ export default function RunPage() {
                     />
                     <button
                       onClick={() => setShowAIGen(true)}
-                      className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium text-accent hover:text-accent border border-accent/50 hover:border-accent bg-violet-950/20 hover:bg-violet-950/40 transition-colors"
+                      className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium text-accent hover:text-accent border border-accent/50 hover:border-accent bg-accent-soft/40 hover:bg-accent-soft/70 transition-colors"
                     >
                       ✨ Generate Test
                     </button>
@@ -1216,7 +1305,7 @@ export default function RunPage() {
                       <p className="text-base font-serif tracking-tight">Select a test file and click <span className="text-accent font-semibold">Run Tests</span></p>
                       <button
                         onClick={() => setShowAIGen(true)}
-                        className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-accent/20 hover:bg-accent/30 border border-violet-700/50 text-accent text-sm font-medium transition-colors"
+                        className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-accent-soft/60 hover:bg-accent-soft border border-accent/40 text-accent text-sm font-medium transition-colors"
                       >
                         ✨ Generate a test with AI
                       </button>
@@ -1244,9 +1333,13 @@ export default function RunPage() {
 
                   {/* Test cards */}
                   <div className="space-y-2">
-                    {filteredEntries.map(([key, state]) => (
-                      <TestCard
+                    {filteredEntries.map(([key, state], cardIdx) => (
+                      <div
                         key={key}
+                        className="animate-slide-up motion-reduce:animate-none"
+                        style={{ animationDelay: `${Math.min(cardIdx, 10) * 40}ms` }}
+                      >
+                      <TestCard
                         testKey={key}
                         testName={key.split('::')[0]}
                         device={state.device}
@@ -1262,6 +1355,7 @@ export default function RunPage() {
                         onHealReject={() => handleHealReject(key)}
                         onRetry={() => handleRetry(filePath, lastOptions)}
                       />
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -1282,7 +1376,7 @@ export default function RunPage() {
                 <span className="text-[10px] text-fg-subtle bg-surface-2 px-1.5 py-0.5 rounded font-mono tabular-nums">{logLines.length}</span>
               )}
               {runStatus === 'running' && (
-                <span className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
+                <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
               )}
             </div>
             <span
@@ -1299,7 +1393,7 @@ export default function RunPage() {
             }`}
           >
             <div className="overflow-hidden min-h-0">
-              <div style={{ height: 220 }}>
+              <div className="h-44 md:h-56">
                 <LiveLog lines={logLines} running={runStatus === 'running'} />
               </div>
             </div>

@@ -98,7 +98,7 @@ export default function AIGeneratorModal({ defaultUrl = 'http://localhost:3000',
           </div>
 
           {error && (
-            <div className="rounded-lg border border-red-800 bg-red-950/30 p-3 text-xs text-danger">{error}</div>
+            <div className="rounded-lg border border-danger/40 bg-danger-soft p-3 text-xs text-danger">{error}</div>
           )}
 
           {content && (
@@ -122,7 +122,7 @@ export default function AIGeneratorModal({ defaultUrl = 'http://localhost:3000',
                   disabled={saved}
                   className={`px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-colors ${
                     saved
-                      ? 'bg-green-900/40 border border-green-800 text-success cursor-default'
+                      ? 'bg-success-soft border border-success/40 text-success cursor-default'
                       : 'border border-border-strong hover:border-border-strong text-fg-muted hover:text-white'
                   }`}
                 >

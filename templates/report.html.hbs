@@ -124,6 +124,33 @@
     .a11y-code { font-size: 0.72rem; font-family: monospace; color: #68d391; background: #0f1117; padding: 0.25rem 0.5rem; border-radius: 4px; margin-top: 0.5rem; overflow-x: auto; }
 
     .empty-state { color: #4a5568; font-style: italic; padding: 1rem 0; }
+
+    /* Wide tables scroll instead of overflowing the viewport */
+    .test-body { overflow-x: auto; }
+    .steps-table { min-width: 560px; }
+    #section-matrix { overflow-x: auto; }
+    .matrix-table { min-width: 480px; }
+
+    /* Small screens: sidebar becomes a wrapping top bar */
+    @media (max-width: 900px) {
+      body { display: block; }
+      .sidebar {
+        position: static;
+        width: 100%;
+        min-height: 0;
+        border-right: 0;
+        border-bottom: 1px solid #2d3748;
+        padding: 0.75rem 0;
+      }
+      .sidebar-nav { display: flex; flex-wrap: wrap; gap: 0.25rem; padding: 0.5rem 1rem; }
+      .nav-section { width: 100%; padding: 0.4rem 0; }
+      .nav-item { padding: 0.4rem 0.75rem; border-radius: 6px; }
+      .nav-item.active { border-left: 0; background: #2d3748; }
+      .main { margin-left: 0; padding: 1rem; }
+      .diff-images { grid-template-columns: 1fr; }
+      .summary-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+      .anomaly-grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>

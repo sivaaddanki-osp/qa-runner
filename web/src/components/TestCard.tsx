@@ -35,9 +35,9 @@ interface Props {
 }
 
 function durationColor(ms: number): string {
-  if (ms < 5000) return 'text-green-500';
-  if (ms < 15000) return 'text-amber-500';
-  return 'text-red-500';
+  if (ms < 5000) return 'text-success';
+  if (ms < 15000) return 'text-warning';
+  return 'text-danger';
 }
 
 export default function TestCard({
@@ -63,9 +63,9 @@ export default function TestCard({
   }, [status]);
 
   const borderColor =
-    status === 'pass' ? 'border-green-800/50 animate-glow-green' :
-    status === 'fail' ? 'border-red-800/60 animate-glow-red' :
-    status === 'running' ? 'border-violet-700/60 shadow-[0_0_16px_-4px_rgba(167,139,250,0.15)]' :
+    status === 'pass' ? 'border-success/40 animate-glow-green' :
+    status === 'fail' ? 'border-danger/50 animate-glow-red' :
+    status === 'running' ? 'border-accent/50 shadow-[0_0_16px_-4px_rgb(var(--color-accent)/0.2)]' :
     'border-border';
 
   const hasSteps = (result?.steps?.length ?? 0) > 0;
@@ -92,16 +92,16 @@ export default function TestCard({
   }
 
   return (
-    <div ref={cardRef} className={`rounded-xl border ${borderColor} bg-surface/60 overflow-hidden transition-all animate-slide-up`}>
+    <div ref={cardRef} className={`rounded-[10px] border ${borderColor} bg-surface/60 overflow-hidden transition-all animate-slide-up`}>
       <div
         className="w-full flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-surface-2/60 transition-colors"
         onClick={() => setExpanded(!expanded)}
       >
         <StatusBadge status={status} />
-        <span className="flex-1 font-serif font-semibold text-[15px] text-fg truncate tracking-tight">{testName}</span>
+        <span className="flex-1 font-serif font-semibold text-title text-fg truncate tracking-tight">{testName}</span>
 
         {isFlaky && (
-          <span className="text-amber-400 text-[10px] bg-amber-900/40 border border-amber-700/50 px-1.5 py-0.5 rounded font-semibold shrink-0">
+          <span className="text-warning text-micro bg-warning-soft border border-warning/40 px-1.5 py-0.5 rounded font-semibold shrink-0">
             ⚡ flaky
           </span>
         )}
@@ -148,7 +148,7 @@ export default function TestCard({
                 <div
                   key={i}
                   className={`flex items-center gap-2 py-1.5 px-3 rounded text-xs font-mono ${
-                    s.failed ? 'bg-red-950/30 text-danger' : i === (liveSteps.length - 1) ? 'bg-violet-950/30 text-accent' : 'text-fg-subtle'
+                    s.failed ? 'bg-danger-soft text-danger' : i === (liveSteps.length - 1) ? 'bg-accent-soft/60 text-accent' : 'text-fg-subtle'
                   }`}
                 >
                   <span className="shrink-0">
@@ -156,7 +156,7 @@ export default function TestCard({
                   </span>
                   {s.raw}
                   {i === (liveSteps.length - 1) && !s.failed && (
-                    <span className="ml-auto w-3 h-3 border border-violet-400 border-t-transparent rounded-full animate-spin" />
+                    <span className="ml-auto w-3 h-3 border border-accent border-t-transparent rounded-full animate-spin" />
                   )}
                 </div>
               ))}
@@ -171,13 +171,13 @@ export default function TestCard({
           {/* Anomalies */}
           {result?.anomalies && result.anomalies.length > 0 && (
             <div className="mt-3 space-y-2">
-              <div className="text-xs text-amber-400 font-semibold">Anomalies detected</div>
+              <div className="text-xs text-warning font-semibold">Anomalies detected</div>
               {result.anomalies.map((a, i) => (
-                <div key={i} className="rounded bg-amber-950/30 border border-amber-700/30 p-3 text-xs space-y-1">
+                <div key={i} className="rounded bg-warning-soft/50 border border-warning/30 p-3 text-xs space-y-1">
                   <div className="flex items-center gap-2">
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
-                      a.severity === 'high' ? 'bg-red-900 text-danger' :
-                      a.severity === 'medium' ? 'bg-amber-900 text-amber-300' :
+                    <span className={`px-1.5 py-0.5 rounded text-micro font-bold uppercase ${
+                      a.severity === 'high' ? 'bg-danger-soft text-danger' :
+                      a.severity === 'medium' ? 'bg-warning-soft text-warning' :
                       'bg-surface-2 text-fg-muted'
                     }`}>{a.severity}</span>
                     <span className="text-fg-muted">{a.description}</span>

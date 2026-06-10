@@ -1,5 +1,6 @@
 'use client';
 
+import { screenshotUrl as toScreenshotUrl } from '@/lib/screenshot-url';
 import type { StepResult } from '@/types/qa-runner';
 
 interface Props {
@@ -15,15 +16,11 @@ const STEP_ICON: Record<string, string> = {
 export default function StepRow({ stepResult, onScreenshotClick }: Props) {
   const { step, status, error, duration, claudeExplanation, healed, screenshotPath } = stepResult;
 
-  const screenshotUrl = screenshotPath
-    ? `/api/screenshots/${screenshotPath
-        .replace(/\\/g, '/')
-        .split('.qa-output/')[1]}`
-    : null;
+  const screenshotUrl = toScreenshotUrl(screenshotPath);
 
   return (
     <div className={`flex items-start gap-3 py-2 px-3 rounded text-xs ${
-      status === 'pass' ? 'bg-green-950/20' : status === 'fail' ? 'bg-red-950/20' : 'bg-surface/60'
+      status === 'pass' ? 'bg-success-soft/40' : status === 'fail' ? 'bg-danger-soft/50' : 'bg-surface/60'
     }`}>
       <span className="text-fg-subtle w-4 text-center mt-0.5 shrink-0">
         {STEP_ICON[step.type] ?? '?'}
@@ -34,7 +31,7 @@ export default function StepRow({ stepResult, onScreenshotClick }: Props) {
             {step.raw}
           </span>
           {healed && (
-            <span className="text-amber-400 text-[10px] bg-amber-900/40 border border-amber-700/50 px-1.5 py-0.5 rounded">
+            <span className="text-warning text-micro bg-warning-soft border border-warning/40 px-1.5 py-0.5 rounded">
               ⚡ healed
             </span>
           )}

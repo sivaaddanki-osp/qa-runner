@@ -159,6 +159,8 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
   const jsonPath = htmlPath.replace(/\.html$/, '.json');
   generateHtmlReport(report, htmlPath);
   generateJsonReport(report, jsonPath);
+  // Always keep a copy in the run directory so the web UI can discover CLI runs
+  generateJsonReport(report, join(outputDir, 'qa-report.json'));
   const statsPath = report.stats ? writeRunStats(outputDir, report.stats) : undefined;
 
   process.stdout.write(`\nReport: ${htmlPath}\n`);

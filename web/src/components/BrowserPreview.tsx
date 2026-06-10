@@ -249,9 +249,9 @@ export default function BrowserPreview({
   const isReady = !!sessionId;
 
   return (
-    <div className="flex h-full bg-app overflow-hidden">
+    <div className="flex flex-col md:flex-row h-full min-h-0 bg-app overflow-hidden">
       {/* Left: browser screenshot */}
-      <div className="flex flex-col flex-1 min-w-0 border-r border-border">
+      <div className="flex flex-col flex-1 min-w-0 min-h-0 md:border-r border-border">
         {/* URL bar */}
         <div className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-border bg-surface">
           <button
@@ -389,7 +389,7 @@ export default function BrowserPreview({
       </div>
 
       {/* Right: steps panel */}
-      <div className="w-80 shrink-0 flex flex-col bg-surface">
+      <div className="w-full md:w-80 md:shrink-0 max-h-[40dvh] md:max-h-none flex flex-col bg-surface border-t md:border-t-0 border-border">
         <div className="shrink-0 px-4 py-3 border-b border-border flex items-center justify-between">
           <span className="text-xs text-fg-muted font-semibold uppercase tracking-wider">
             Test Steps
@@ -485,7 +485,7 @@ export default function BrowserPreview({
             disabled={saving || steps.length === 0 || !savePath.trim()}
             className={`w-full py-1.5 rounded text-xs font-medium transition-colors ${
               saveSuccess
-                ? 'bg-green-700 text-white'
+                ? 'bg-success text-white'
                 : 'bg-accent hover:bg-accent text-white disabled:opacity-40'
             }`}
           >
