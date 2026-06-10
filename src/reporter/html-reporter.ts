@@ -2,7 +2,14 @@ import Handlebars from 'handlebars';
 import { readFileSync, writeFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import type { RunReport, AnomalyReport, A11yIssue, RegressionDiff } from '../types.js';
+import type {
+  RunReport,
+  RunStats,
+  AnomalyReport,
+  A11yIssue,
+  RegressionDiff,
+  AssertClass,
+} from '../types.js';
 
 interface MatrixCell {
   status: string;
@@ -25,6 +32,16 @@ interface SuiteResultView {
   results: RunReport['suites'][number]['results'];
 }
 
+interface NeedsReviewItem {
+  testName: string;
+  deviceName: string;
+  stepRaw: string;
+  assertClass?: AssertClass;
+  error?: string;
+  secondOpinion?: string;
+  screenshotBase64?: string;
+}
+
 interface ReportViewModel {
   runId: string;
   timestamp: string;
@@ -43,11 +60,15 @@ interface ReportViewModel {
   deviceNames: string[];
   matrixRows: MatrixRow[];
   suiteResults: SuiteResultView[];
+  stats?: RunStats;
+  needsReviewItems: NeedsReviewItem[];
+  hasNeedsReview: boolean;
 }
 
 function buildViewModel(report: RunReport): ReportViewModel {
   const allAnomalies: AnomalyReport[] = [];
   const allA11y: A11yIssue[] = [];
+  const needsReviewItems: NeedsReviewItem[] = [];
   const deviceNames = report.devices.map((d) => d.name);
 
   // Build device matrix: testName → device → status
@@ -59,6 +80,20 @@ function buildViewModel(report: RunReport): ReportViewModel {
       if (result.status === 'pass') passed += 1;
       allAnomalies.push(...result.anomalies);
       if (result.a11yIssues) allA11y.push(...result.a11yIssues);
+
+      for (const stepResult of result.steps) {
+        if (stepResult.needsReview) {
+          needsReviewItems.push({
+            testName: result.test.name,
+            deviceName: result.device.name,
+            stepRaw: stepResult.step.raw,
+            assertClass: stepResult.assertClass,
+            error: stepResult.error,
+            secondOpinion: stepResult.secondOpinion,
+            screenshotBase64: stepResult.screenshotBase64,
+          });
+        }
+      }
 
       if (!matrixMap.has(result.test.name)) {
         matrixMap.set(result.test.name, new Map());
@@ -108,6 +143,9 @@ function buildViewModel(report: RunReport): ReportViewModel {
     deviceNames,
     matrixRows,
     suiteResults,
+    stats: report.stats,
+    needsReviewItems,
+    hasNeedsReview: needsReviewItems.length > 0,
   };
 }
 

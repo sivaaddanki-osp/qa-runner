@@ -45,6 +45,7 @@ interface RunOpts {
   visual: unknown;
   heal: unknown;
   healConfirm: unknown;
+  strictSemantic: unknown;
 }
 
 const program = new Command();
@@ -79,6 +80,11 @@ program
   )
   .option('--no-heal', 'Disable self-healing of failed steps')
   .option('--heal-confirm', 'Require approval before self-healing (used by web UI)', false)
+  .option(
+    '--strict-semantic',
+    'Route low-confidence assertion classifications to the AI evaluator (for CI)',
+    false,
+  )
   .action(async (input: string | undefined, opts: RunOpts) => {
     const rawEngine = str(opts.engine, 'playwright');
     const rawFormat = str(opts.format, 'html');
@@ -97,6 +103,7 @@ program
       visual: opts.visual === true,
       heal: opts.heal !== false,
       healConfirm: opts.healConfirm === true,
+      strictSemantic: opts.strictSemantic === true,
       baseline: optStr(opts.baseline),
       network: rawNetwork && isNetworkProfile(rawNetwork) ? rawNetwork : undefined,
       notify: optStr(opts.notify),

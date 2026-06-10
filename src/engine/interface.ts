@@ -28,5 +28,16 @@ export interface IBrowserEngine {
   getAriaSnapshot(): Promise<UISnapshot>;
   getPageSnapshot(): Promise<PageSnapshot>;
   runA11yCheck(): Promise<A11yIssue[]>;
+  // Deterministic assertion checks. All are read-only: they must not mutate the
+  // page or invalidate the engine's snapshot cache, so an assert window can
+  // interleave them with AI-evaluated asserts against one coherent snapshot.
+  assertTextPresent(text: string): Promise<boolean>;
+  assertTextAbsent(text: string, withinMs: number): Promise<boolean>;
+  assertUrlContains(fragment: string): Promise<boolean>;
+  assertElementState(
+    target: string,
+    state: 'enabled' | 'disabled' | 'visible' | 'hidden',
+  ): Promise<boolean>;
+  assertCount(target: string, n: number): Promise<boolean>;
   close(): Promise<void>;
 }

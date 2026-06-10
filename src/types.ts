@@ -125,6 +125,34 @@ export interface PageSnapshot {
   truncated: boolean; // true if the node cap was hit and the element list is partial
 }
 
+// How a single assert step was categorized by the parse-time classifier.
+// Mechanical classes resolve deterministically in the browser engine;
+// 'semantic' and 'visual' always go to Claude.
+export type AssertClass =
+  | 'text-present'
+  | 'text-absent'
+  | 'url-contains'
+  | 'element-state'
+  | 'count'
+  | 'semantic'
+  | 'visual';
+
+export interface ClassifiedAssert {
+  raw: string; // unexpanded step.raw — the cache/lookup key
+  class: AssertClass;
+  params: Record<string, string>; // extracted args, e.g. { text: 'Welcome' }; may contain ${VAR}
+  confidence: number; // 0..1
+}
+
+// Per-step wall-clock breakdown. `apiMs` is the Claude call's own resolve time,
+// not the overlapped background duration recorded in StepResult.duration.
+export interface StepPhases {
+  actionMs?: number;
+  snapshotMs?: number;
+  apiMs?: number;
+  detMs?: number;
+}
+
 export interface StepResult {
   step: TestStep;
   status: TestStatus;
@@ -135,6 +163,13 @@ export interface StepResult {
   duration: number;
   claudeExplanation?: string;
   healed?: boolean;
+  phases?: StepPhases;
+  resolvedBy?: 'det' | 'ai';
+  assertClass?: AssertClass;
+  // Deterministic verdict is final: when Claude's second opinion disagrees with a
+  // det-fail, the step stays failed and is flagged for human review instead.
+  needsReview?: boolean;
+  secondOpinion?: string;
 }
 
 export interface TestResult {
@@ -194,6 +229,40 @@ export interface RunReport {
   totalSkipped: number;
   duration: number;
   baselineDir?: string;
+  stats?: RunStats;
+}
+
+// Run-level telemetry, written to .qa-output/<runId>/stats.json.
+// Keys are snake_case to match the documented shape in docs/PERF-ROADMAP.md
+// (precedent: SuiteConfig.base_url).
+export interface RunStats {
+  runId: string;
+  duration_ms: number;
+  claude: {
+    calls: number;
+    cache_read_tokens: number;
+    cache_creation_tokens: number;
+    input_tokens: number;
+    output_tokens: number;
+    by_tier: { haiku: number; sonnet: number };
+  };
+  asserts: {
+    total: number;
+    resolved_deterministic: number;
+    resolved_ai: number;
+    escalated_after_det_fail: number;
+    det_mismatch: number;
+  };
+  browser: {
+    launches: number;
+    contexts_created: number;
+    avg_context_setup_ms: number;
+  };
+  classifier: {
+    cache_hits: number;
+    cache_misses: number;
+    classify_ms: number;
+  };
 }
 
 export interface CLIOptions {
@@ -217,4 +286,5 @@ export interface CLIOptions {
   visual: boolean;
   heal: boolean;
   healConfirm: boolean;
+  strictSemantic: boolean;
 }

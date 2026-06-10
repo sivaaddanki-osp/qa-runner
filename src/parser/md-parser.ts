@@ -22,7 +22,9 @@ function warn(message: string): void {
 
 // Expands ${VAR} references from the environment. Unset vars are left intact and
 // reported, so a typo'd or missing variable is visible rather than silently empty.
-function expandEnv(value: string): string {
+// Exported for the assertion resolver, which expands classifier params at resolve
+// time (classification itself is keyed on unexpanded step.raw).
+export function expandEnv(value: string): string {
   return value.replace(/\$\{(\w+)\}/g, (whole, key: string) => {
     const resolved = process.env[key];
     if (resolved === undefined) {

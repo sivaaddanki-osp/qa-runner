@@ -3,6 +3,7 @@ import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { PlaywrightEngine } from './engine/playwright-engine.js';
 import { ChromeEngine } from './engine/chrome-engine.js';
+import { classifySuites } from './orchestrator/assertion-classifier.js';
 import { ClaudeRunner } from './orchestrator/claude-runner.js';
 import { resolveInput } from './parser/folder-resolver.js';
 import { resolveDevices } from './devices.js';
@@ -10,6 +11,7 @@ import { generateHtmlReport } from './reporter/html-reporter.js';
 import { generateJsonReport, getExitCode } from './reporter/json-reporter.js';
 import { diffScreenshots } from './features/regression-differ.js';
 import { sendNotification } from './features/notifier.js';
+import { RunStatsCollector, writeRunStats } from './telemetry/run-stats.js';
 import type { IBrowserEngine } from './engine/interface.js';
 import type { CLIOptions, RunReport, SuiteResult, TestResult } from './types.js';
 
@@ -60,12 +62,21 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
     `  Found ${suites.length} suite(s), ${suites.reduce((n, s) => n + s.tests.length, 0)} test(s)\n`,
   );
   const devices = resolveDevices(options.devices, options.device);
+  const stats = new RunStatsCollector(runId);
+
+  // Un-awaited on purpose: the classifier Haiku call (disk-cached by file hash)
+  // overlaps the first browser launch. classifySuites never rejects — failures
+  // degrade to routing those asserts to the AI evaluator.
+  const classifications = classifySuites(suites, stats);
 
   const claudeRunner = new ClaudeRunner(
     screenshotDir,
     options.visual,
     options.heal,
     options.healConfirm,
+    stats,
+    classifications,
+    options.strictSemantic,
   );
   const suiteResults: SuiteResult[] = [];
 
@@ -78,7 +89,9 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
       const engine = createEngine(options.engine);
       const network = options.network ?? suite.config.network;
 
+      const launchStart = Date.now();
       await engine.launch(device, network, options.headless, options.disableCors);
+      stats.recordBrowserLaunch(Date.now() - launchStart);
 
       const passedTests = new Set<string>();
 
@@ -100,6 +113,7 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
             device,
             baseUrl,
             suite.config.description,
+            suite.filePath,
           );
           if (result.status === 'pass') passedTests.add(test.name);
 
@@ -138,14 +152,17 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
     totalSkipped: suiteResults.reduce((n, s) => n + s.skipped, 0),
     duration: Date.now() - runStart,
     baselineDir: options.baseline,
+    stats: stats.finalize(Date.now() - runStart),
   };
 
   const htmlPath = options.output;
   const jsonPath = htmlPath.replace(/\.html$/, '.json');
   generateHtmlReport(report, htmlPath);
   generateJsonReport(report, jsonPath);
+  const statsPath = report.stats ? writeRunStats(outputDir, report.stats) : undefined;
 
   process.stdout.write(`\nReport: ${htmlPath}\n`);
+  if (statsPath) process.stdout.write(`Stats: ${statsPath}\n`);
   process.stdout.write(
     `Results: ${report.totalPassed} passed, ${report.totalFailed} failed, ${report.totalSkipped} skipped\n`,
   );

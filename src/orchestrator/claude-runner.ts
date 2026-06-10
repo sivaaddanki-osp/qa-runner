@@ -1,6 +1,11 @@
 import { writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { callClaudeApi } from '../anthropic-client.js';
+import type { ClaudeUsageSample } from '../anthropic-client.js';
+import type { RunStatsCollector } from '../telemetry/run-stats.js';
+import { isWcagAssertion } from './assertion-classifier.js';
+import type { ClassificationIndex } from './assertion-classifier.js';
+import { resolveDeterministic, routeAssert } from './assertion-resolver.js';
 import { SelfHealer } from './self-healer.js';
 import type { IBrowserEngine } from '../engine/interface.js';
 import type {
@@ -11,6 +16,7 @@ import type {
   DeviceProfile,
   TestStatus,
   AnomalySeverity,
+  ClassifiedAssert,
   PageSnapshot,
   SnapshotElement,
   A11yIssue,
@@ -18,10 +24,6 @@ import type {
 } from '../types.js';
 
 const BLOCKING_A11Y_IMPACTS = new Set(['serious', 'critical']);
-
-function isWcagAssertion(target: string | undefined): boolean {
-  return !!target && /\bwcag\b/i.test(target);
-}
 
 function summariseA11y(issues: A11yIssue[]): string {
   if (issues.length === 0) return 'axe-core found no WCAG 2 A/AA violations.';
@@ -178,11 +180,15 @@ interface PendingEvalEntry {
   stepIndex: number;
   response: ClaudeStepResponse;
   duration: number;
+  apiMs: number;
 }
 
 interface PendingEval {
   promise: Promise<PendingEvalEntry[]>;
-  stepCount: number;
+  // Explicit indices of the skeleton results this eval fills in. Never assume
+  // they are the trailing entries of stepResults — deterministic assert results
+  // can interleave with Claude-bound skeletons within one assert window.
+  stepIndices: number[];
 }
 
 export class ClaudeRunner {
@@ -196,12 +202,34 @@ export class ClaudeRunner {
 
   private healConfirm: boolean;
 
-  constructor(screenshotDir: string, visualMode = false, healEnabled = true, healConfirm = false) {
+  private stats?: RunStatsCollector;
+
+  private usageSink?: (sample: ClaudeUsageSample) => void;
+
+  // Kicked off un-awaited at run start so classification overlaps the first
+  // browser launch; awaited lazily on the first assert window.
+  private classifications?: Promise<ClassificationIndex>;
+
+  private strictSemantic: boolean;
+
+  constructor(
+    screenshotDir: string,
+    visualMode = false,
+    healEnabled = true,
+    healConfirm = false,
+    stats?: RunStatsCollector,
+    classifications?: Promise<ClassificationIndex>,
+    strictSemantic = false,
+  ) {
     this.screenshotDir = screenshotDir;
     this.visualMode = visualMode;
     this.healEnabled = healEnabled;
     this.healConfirm = healConfirm;
-    this.selfHealer = new SelfHealer();
+    this.stats = stats;
+    this.usageSink = stats ? (sample): void => stats.recordClaudeCall(sample) : undefined;
+    this.classifications = classifications;
+    this.strictSemantic = strictSemantic;
+    this.selfHealer = new SelfHealer(this.usageSink);
     mkdirSync(screenshotDir, { recursive: true });
   }
 
@@ -237,8 +265,8 @@ export class ClaudeRunner {
     try {
       entries = await pending.promise;
     } catch {
-      // Eval threw — mark the skeleton steps as fail
-      for (let k = stepResults.length - pending.stepCount; k < stepResults.length; k += 1) {
+      // Eval threw — mark exactly the skeleton steps this eval owned as fail
+      for (const k of pending.stepIndices) {
         const sr = stepResults[k];
         if (sr) {
           sr.status = 'fail';
@@ -255,6 +283,7 @@ export class ClaudeRunner {
         sr.status = entry.response.status;
         sr.claudeExplanation = entry.response.explanation;
         sr.duration = entry.duration;
+        sr.phases = { ...sr.phases, apiMs: entry.apiMs };
 
         if (entry.response.anomaly && entry.response.anomalyDescription) {
           anomalies.push({
@@ -280,6 +309,7 @@ export class ClaudeRunner {
     device: DeviceProfile,
     baseUrl: string,
     projectContext?: string,
+    suiteFilePath?: string,
   ): Promise<TestResult> {
     const start = Date.now();
     const stepResults: StepResult[] = [];
@@ -298,81 +328,147 @@ export class ClaudeRunner {
       const step = steps[i];
       let handledAsBatch = false;
 
-      // ─── BATCH PATH ──────────────────────────────────────────────────────
-      // Consecutive snapshot-mode assert steps share page state: one snapshot
-      // and one Claude call cover all of them instead of N separate calls.
+      // ─── ASSERT WINDOW ───────────────────────────────────────────────────
+      // A run of consecutive snapshot-mode assert steps shares page state.
+      // Each assert resolves deterministically when its classification allows
+      // (no API call); the Claude-bound remainder shares one snapshot and one
+      // background Claude call. Deterministic checks are read-only, so the
+      // window legitimately spans them without re-snapshotting.
       if (!this.visualMode && step.type === 'assert' && !isWcagAssertion(step.target)) {
         const batchEnd = collectBatchWindow(steps, i);
-        if (batchEnd - i >= 2) {
-          handledAsBatch = true;
+        handledAsBatch = true;
 
-          if (pendingEval !== null) {
-            const failed = await this.flushPendingEval(pendingEval, stepResults, anomalies);
-            pendingEval = null;
-            if (failed) shouldStop = true;
+        if (pendingEval !== null) {
+          const failed = await this.flushPendingEval(pendingEval, stepResults, anomalies);
+          pendingEval = null;
+          if (failed) shouldStop = true;
+        }
+
+        if (!shouldStop) {
+          const windowStart = Date.now();
+          const index = this.classifications ? await this.classifications : undefined;
+          const fileClassifications = suiteFilePath ? index?.get(suiteFilePath) : undefined;
+          const claudeBound: { step: TestStep; stepIndex: number }[] = [];
+
+          for (let w = i; w < batchEnd && !shouldStop; w += 1) {
+            const s = steps[w];
+            const route = routeAssert(fileClassifications?.get(s.raw), this.strictSemantic);
+            let detVerdict: boolean | null = null;
+            let classified: ClassifiedAssert | null = null;
+            const detStart = Date.now();
+
+            if (route.resolvable) {
+              try {
+                detVerdict = await resolveDeterministic(route.classified, engine);
+                classified = route.classified;
+              } catch {
+                // Bad/missing params or engine hiccup — demote to the AI evaluator
+                detVerdict = null;
+              }
+            }
+
+            if (detVerdict !== null && classified !== null) {
+              const detMs = Date.now() - detStart;
+              this.stats?.recordAssert('det');
+              if (detVerdict) {
+                process.stdout.write(`    → [det/${classified.class}] ${s.raw}\n`);
+                stepResults.push({
+                  step: s,
+                  status: 'pass',
+                  duration: detMs,
+                  phases: { detMs },
+                  resolvedBy: 'det',
+                  assertClass: classified.class,
+                });
+              } else {
+                // Deterministic verdict is final — Claude only explains and
+                // offers a second opinion; it can never flip fail→pass.
+                shouldStop = true;
+                await this.handleDetFailure(
+                  test,
+                  s,
+                  classified,
+                  engine,
+                  device,
+                  stepResults,
+                  anomalies,
+                  detMs,
+                  projectContext,
+                );
+              }
+            } else {
+              // Skeletons are pushed in step order so report order matches
+              const stepIndex = stepResults.length;
+              stepResults.push({ step: s, status: 'pass', duration: 0, resolvedBy: 'ai' });
+              claudeBound.push({ step: s, stepIndex });
+              this.stats?.recordAssert('ai');
+            }
           }
 
-          if (!shouldStop) {
-            const batchSteps = steps.slice(i, batchEnd);
-            const skeletonStart = stepResults.length;
-            const batchStepStart = Date.now();
-
+          if (!shouldStop && claudeBound.length > 0) {
             process.stdout.write(
-              `    → [batch ×${batchSteps.length}] ${batchSteps.map((s) => `"${s.raw}"`).join(', ')}\n`,
+              `    → [ai ×${claudeBound.length}] ${claudeBound.map((c) => `"${c.step.raw}"`).join(', ')}\n`,
             );
 
             let snapshot: PageSnapshot | null = null;
+            const snapshotStart = Date.now();
             try {
               snapshot = await engine.getPageSnapshot();
             } catch (err) {
               const errMsg = err instanceof Error ? err.message : String(err);
-              for (const bs of batchSteps) {
-                stepResults.push({
-                  step: bs,
-                  status: 'fail',
-                  error: errMsg,
-                  duration: Date.now() - batchStepStart,
-                });
+              for (const cb of claudeBound) {
+                const sr = stepResults[cb.stepIndex];
+                sr.status = 'fail';
+                sr.error = errMsg;
+                sr.duration = Date.now() - windowStart;
               }
               shouldStop = true;
             }
 
             if (snapshot !== null) {
-              for (const bs of batchSteps) {
-                stepResults.push({
-                  step: bs,
-                  status: 'pass',
-                  ariaSnapshot: snapshot.ariaTree,
-                  duration: 0,
-                });
+              const snapshotMs = Date.now() - snapshotStart;
+              for (const cb of claudeBound) {
+                const sr = stepResults[cb.stepIndex];
+                sr.ariaSnapshot = snapshot.ariaTree;
+                sr.phases = { snapshotMs };
               }
 
-              const capturedSkeletonStart = skeletonStart;
               const capturedSnapshot = snapshot;
-              const capturedBatchSteps = batchSteps;
-              const capturedBatchStart = batchStepStart;
+              const capturedBound = claudeBound;
+              const fireTime = Date.now();
 
-              // Fire one Claude call for the whole batch — runs in background
+              // One Claude call for the Claude-bound subset — runs in background
+              const evalPromise =
+                capturedBound.length >= 2
+                  ? this.evaluateBatchFromSnapshot(
+                      capturedBound.map((c) => c.step),
+                      capturedSnapshot,
+                      device.name,
+                      projectContext,
+                    )
+                  : this.evaluateStepFromSnapshot(
+                      capturedBound[0].step.raw,
+                      capturedSnapshot,
+                      device.name,
+                      projectContext,
+                    ).then((r) => [r]);
+
               pendingEval = {
-                promise: this.evaluateBatchFromSnapshot(
-                  capturedBatchSteps,
-                  capturedSnapshot,
-                  device.name,
-                  projectContext,
-                ).then((rs) =>
+                promise: evalPromise.then((rs) =>
                   rs.map((r, j) => ({
-                    stepIndex: capturedSkeletonStart + j,
+                    stepIndex: capturedBound[j].stepIndex,
                     response: r,
-                    duration: Date.now() - capturedBatchStart,
+                    duration: Date.now() - windowStart,
+                    apiMs: Date.now() - fireTime,
                   })),
                 ),
-                stepCount: batchSteps.length,
+                stepIndices: capturedBound.map((c) => c.stepIndex),
               };
             }
           }
-
-          i = batchEnd;
         }
+
+        i = batchEnd;
       }
 
       // ─── NORMAL STEP PATH ────────────────────────────────────────────────
@@ -386,13 +482,16 @@ export class ClaudeRunner {
         let claudeExplanation = '';
         let error: string | undefined;
         let stepResultHealed = false;
+        let actionMs: number | undefined;
         // true when we've pushed a skeleton and incremented i ourselves
         let skipResultPush = false;
 
         process.stdout.write(`    → ${step.raw}\n`);
         try {
           // Execute the browser action
+          const actionStart = Date.now();
           await this.executeStep(engine, step, baseUrl);
+          actionMs = Date.now() - actionStart;
 
           // Always capture a live frame for the web UI preview
           try {
@@ -416,6 +515,7 @@ export class ClaudeRunner {
 
             if (!shouldStop) {
               // PNG for the report; JPEG (much smaller) for the Claude API payload
+              const captureStart = Date.now();
               screenshotBuffer = await engine.screenshot();
               screenshotBase64 = screenshotBuffer.toString('base64');
               screenshotPath = this.saveScreenshot(
@@ -426,6 +526,7 @@ export class ClaudeRunner {
               const evalCapture = await engine.screenshotForEval();
               const evalBase64 = evalCapture.buffer.toString('base64');
               const { mediaType: evalMediaType } = evalCapture;
+              const snapshotMs = Date.now() - captureStart;
 
               const stepIdx = stepResults.length;
               const capturedStepStart = stepStart;
@@ -435,9 +536,13 @@ export class ClaudeRunner {
                 screenshotPath,
                 screenshotBase64,
                 duration: Date.now() - stepStart,
+                phases: { actionMs, snapshotMs },
+                resolvedBy: 'ai',
               });
+              if (step.type === 'assert') this.stats?.recordAssert('ai');
 
               // Fire Claude eval in background — next browser step starts immediately
+              const fireTime = Date.now();
               pendingEval = {
                 promise: this.evaluateStep(
                   step.raw,
@@ -450,9 +555,10 @@ export class ClaudeRunner {
                     stepIndex: stepIdx,
                     response: r,
                     duration: Date.now() - capturedStepStart,
+                    apiMs: Date.now() - fireTime,
                   },
                 ]),
-                stepCount: 1,
+                stepIndices: [stepIdx],
               };
 
               skipResultPush = true;
@@ -473,6 +579,8 @@ export class ClaudeRunner {
               // alone can't determine compliance with colour-contrast or labelling rules.
               const issues = await engine.runA11yCheck();
               a11yIssues = issues;
+              // axe-core resolves WCAG asserts locally — no API call
+              this.stats?.recordAssert('det');
               const blocking = issues.filter((iss) => BLOCKING_A11Y_IMPACTS.has(iss.impact));
               status = blocking.length === 0 ? 'pass' : 'fail';
               claudeExplanation = summariseA11y(issues);
@@ -487,50 +595,6 @@ export class ClaudeRunner {
                   stepRaw: step.raw,
                 });
               }
-            } else {
-              skipResultPush = true;
-            }
-          } else if (step.type === 'assert') {
-            // Default mode: evaluate assert steps using the ARIA accessibility tree.
-            // Flush any in-flight eval before starting this one.
-            if (pendingEval !== null) {
-              const failed = await this.flushPendingEval(pendingEval, stepResults, anomalies);
-              pendingEval = null;
-              if (failed) shouldStop = true;
-            }
-
-            if (!shouldStop) {
-              const snapshot = await engine.getPageSnapshot();
-              ariaSnapshot = snapshot.ariaTree;
-
-              const stepIdx = stepResults.length;
-              const capturedStepStart = stepStart;
-              stepResults.push({
-                step,
-                status: 'pass',
-                ariaSnapshot,
-                duration: Date.now() - stepStart,
-              });
-
-              // Fire Claude eval in background — next browser step starts immediately
-              pendingEval = {
-                promise: this.evaluateStepFromSnapshot(
-                  step.raw,
-                  snapshot,
-                  device.name,
-                  projectContext,
-                ).then((r) => [
-                  {
-                    stepIndex: stepIdx,
-                    response: r,
-                    duration: Date.now() - capturedStepStart,
-                  },
-                ]),
-                stepCount: 1,
-              };
-
-              skipResultPush = true;
-              i += 1;
             } else {
               skipResultPush = true;
             }
@@ -630,6 +694,7 @@ export class ClaudeRunner {
             duration: Date.now() - stepStart,
             claudeExplanation: claudeExplanation || undefined,
             healed: stepResultHealed || undefined,
+            phases: actionMs !== undefined ? { actionMs } : undefined,
           });
 
           if (status === 'fail') {
@@ -812,6 +877,7 @@ Respond with ONLY a fenced JSON block in this exact shape — no prose, no pream
       userPrompt: `Device: ${deviceName}\nStep: "${stepRaw}"`,
       imageBase64: screenshotBase64,
       imageMediaType,
+      usageSink: this.usageSink,
     });
     process.stdout.write(`    [claude] ${text.slice(0, 200).replace(/\n/g, ' ')}\n`);
     return parseClaudeResponse(text);
@@ -839,6 +905,7 @@ Step to evaluate: "${stepRaw}"`;
       tier: 'haiku',
       systemPrompt: this.buildSnapshotSystem(projectContext),
       userPrompt,
+      usageSink: this.usageSink,
     });
     process.stdout.write(`    [claude/snapshot] ${text.slice(0, 200).replace(/\n/g, ' ')}\n`);
     return parseClaudeResponse(text);
@@ -869,6 +936,7 @@ ${assertionsList}`;
       tier: 'haiku',
       systemPrompt: this.buildBatchSnapshotSystem(projectContext),
       userPrompt,
+      usageSink: this.usageSink,
     });
     process.stdout.write(
       `    [claude/batch×${steps.length}] ${text.slice(0, 200).replace(/\n/g, ' ')}\n`,
@@ -888,8 +956,159 @@ ${assertionsList}`;
       systemPrompt: this.buildFailureSystem(projectContext),
       userPrompt: `Device: ${deviceName}\nStep: "${stepRaw}"\nError: "${errorMessage}"`,
       imageBase64: screenshotBase64,
+      usageSink: this.usageSink,
     });
     return parseClaudeResponse(text);
+  }
+
+  // Det-fail flow: the deterministic verdict is FINAL. Claude is consulted for a
+  // human-readable explanation and an independent second opinion only — if it
+  // disagrees the step stays failed, badged "needs review" for a human to settle.
+  private async handleDetFailure(
+    test: TestCase,
+    step: TestStep,
+    classified: ClassifiedAssert,
+    engine: IBrowserEngine,
+    device: DeviceProfile,
+    stepResults: StepResult[],
+    anomalies: AnomalyReport[],
+    detMs: number,
+    projectContext?: string,
+  ): Promise<void> {
+    process.stdout.write(`    ✗ FAILED (det/${classified.class}): ${step.raw}\n`);
+
+    let screenshotPath = '';
+    let screenshotBase64 = '';
+    let ariaSnapshot: string | undefined;
+    let explanation = `Deterministic ${classified.class} check failed for: ${step.raw}`;
+    let needsReview: boolean | undefined;
+    let secondOpinion: string | undefined;
+    let apiMs: number | undefined;
+
+    try {
+      const buffer = await engine.screenshot();
+      screenshotBase64 = buffer.toString('base64');
+      screenshotPath = this.saveScreenshot(buffer, `${test.name}-DETFAIL-${stepResults.length}`);
+      const snapshot = await engine.getPageSnapshot();
+      ariaSnapshot = snapshot.ariaTree;
+
+      const evalCapture = await engine.screenshotForEval();
+
+      const fireTime = Date.now();
+      const opinion = await this.evaluateDetFailure(
+        step.raw,
+        classified,
+        snapshot,
+        evalCapture.buffer.toString('base64'),
+        device.name,
+        projectContext,
+      );
+      apiMs = Date.now() - fireTime;
+
+      const mismatch = opinion.verdict === 'disagree';
+      this.stats?.recordDetEscalation(mismatch);
+      if (mismatch) {
+        needsReview = true;
+        secondOpinion = opinion.explanation;
+        process.stdout.write(
+          `    ⚠ needs review: AI second opinion disagrees — verdict stays fail\n`,
+        );
+      } else if (opinion.explanation) {
+        explanation = opinion.explanation;
+      }
+    } catch {
+      // Explanation call failed — the templated message stands
+      this.stats?.recordDetEscalation(false);
+    }
+
+    anomalies.push({
+      screenshotPath,
+      screenshotBase64,
+      description: explanation,
+      severity: 'medium',
+      stepRaw: step.raw,
+    });
+
+    stepResults.push({
+      step,
+      status: 'fail',
+      error: `Deterministic check failed (${classified.class})`,
+      claudeExplanation: explanation,
+      screenshotPath: screenshotPath || undefined,
+      screenshotBase64: screenshotBase64 || undefined,
+      ariaSnapshot,
+      duration: detMs + (apiMs ?? 0),
+      phases: { detMs, apiMs },
+      resolvedBy: 'det',
+      assertClass: classified.class,
+      needsReview,
+      secondOpinion,
+    });
+  }
+
+  private async evaluateDetFailure(
+    stepRaw: string,
+    classified: ClassifiedAssert,
+    snapshot: PageSnapshot,
+    evalImageBase64: string,
+    deviceName: string,
+    projectContext?: string,
+  ): Promise<{ verdict: 'agree' | 'disagree'; explanation: string }> {
+    const ctx = projectContext ? `Project context:\n${projectContext}\n\n` : '';
+    const systemPrompt = `${ctx}A deterministic browser check failed a QA assertion. You see a screenshot of the page plus its accessibility tree and interactive elements.
+
+Give (1) a one-or-two-sentence explanation of what the user would see and why the assertion fails, and (2) your own independent verdict on the assertion.
+
+Output ONLY a fenced JSON block — no prose, no preamble:
+
+\`\`\`json
+{
+  "verdict": "agree" | "disagree",
+  "explanation": "what the user would see and why this passes/fails"
+}
+\`\`\`
+
+"agree" means you also judge the assertion failed; "disagree" means you believe it actually passes.`;
+
+    const userPrompt = `Device: ${deviceName}
+URL: ${snapshot.url}
+Title: ${snapshot.title}
+
+Accessibility tree:
+${snapshot.ariaTree}
+
+Interactive elements (selectors + state):
+${serializeElements(snapshot.elements, snapshot.truncated)}
+
+Assertion: "${stepRaw}"
+Failed deterministic check: ${classified.class}, params ${JSON.stringify(classified.params)}`;
+
+    const text = await callClaudeApi({
+      tier: 'sonnet',
+      systemPrompt,
+      userPrompt,
+      imageBase64: evalImageBase64,
+      imageMediaType: 'image/jpeg',
+      usageSink: this.usageSink,
+    });
+
+    // Defensive parse: unparseable output counts as agreement (fail stands)
+    const jsonMatch = text.match(/```json\s*([\s\S]+?)\s*```/) ?? text.match(/(\{[\s\S]+\})/);
+    if (!jsonMatch) return { verdict: 'agree', explanation: text.slice(0, 300) };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(jsonMatch[1]);
+    } catch {
+      return { verdict: 'agree', explanation: text.slice(0, 300) };
+    }
+    if (typeof parsed !== 'object' || parsed === null) {
+      return { verdict: 'agree', explanation: text.slice(0, 300) };
+    }
+    const obj = parsed as Record<string, unknown>; // narrowest safe cast after typeof+null guard
+    return {
+      verdict: obj.verdict === 'disagree' ? 'disagree' : 'agree',
+      explanation: typeof obj.explanation === 'string' ? obj.explanation : '',
+    };
   }
 
   private saveScreenshot(buffer: Buffer, name: string): string {

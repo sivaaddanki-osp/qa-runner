@@ -426,6 +426,25 @@ function toSnapshotElement(raw: RawSnapshotElement): SnapshotElement {
   return el;
 }
 
+// Quotes embedded in an element description usually delimit the accessible
+// name ('"Get started" link') — locators built from the raw string never match.
+// Returns the quoted core first, then the full (outer-quote-stripped) text.
+function detTargetVariants(target: string): string[] {
+  const variants = [stripQuotes(target)];
+  const quoted = target.match(/"([^"]+)"|'([^']+)'/);
+  const core = quoted?.[1] ?? quoted?.[2];
+  if (core && !variants.includes(core)) variants.unshift(core);
+  return variants;
+}
+
+// Deterministic-assert timeouts. Present mirrors the click/fill action timeout;
+// the others are shorter because their conditions normally hold immediately.
+const DET_PRESENT_TIMEOUT_MS = 5000;
+const DET_URL_TIMEOUT_MS = 3000;
+const DET_STATE_TIMEOUT_MS = 3000;
+const DET_COUNT_TIMEOUT_MS = 3000;
+const DET_POLL_INTERVAL_MS = 150;
+
 const NETWORK_CONDITIONS: Record<NetworkProfile, NetworkCondition> = {
   'slow-3g': {
     downloadThroughput: (500 * 1024) / 8,
@@ -921,6 +940,150 @@ export class PlaywrightEngine implements IBrowserEngine {
         .map((n) => n.html)
         .slice(0, 3),
     }));
+  }
+
+  // ─── Deterministic assertion checks ───────────────────────────────────────
+  // All read-only: no invalidateSnapshot(), no scrolling. An assert window may
+  // interleave these with AI-evaluated asserts against one coherent snapshot.
+
+  // True when at least one match is actually rendered (display/visibility/box).
+  private static async anyVisible(loc: Locator): Promise<boolean> {
+    return loc
+      .evaluateAll((els) =>
+        els.some((el) => {
+          const style = window.getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden') return false;
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        }),
+      )
+      .catch(() => false);
+  }
+
+  async assertTextPresent(text: string): Promise<boolean> {
+    const page = this.getPage();
+    const t = stripQuotes(text);
+
+    // Page title satisfies "title contains X" assertions without a DOM match
+    const title = await page.title().catch(() => '');
+    if (t && title.toLowerCase().includes(t.toLowerCase())) return true;
+
+    const re = new RegExp(escapeRegex(t), 'i');
+    const locators = [
+      page.getByText(t, { exact: true }),
+      page.getByText(re),
+      page.getByRole('heading', { name: re }),
+      page.locator(`[aria-label*="${escapeAttr(t)}" i]`),
+    ];
+
+    // Auto-retrying visibility race, same shape as resolveAndAct phase 2
+    try {
+      await Promise.any(
+        locators.map((loc): Promise<void> => {
+          const p = loc.first().waitFor({ state: 'visible', timeout: DET_PRESENT_TIMEOUT_MS });
+          p.catch(() => {});
+          return p;
+        }),
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async assertTextAbsent(text: string, withinMs: number): Promise<boolean> {
+    const page = this.getPage();
+    const t = stripQuotes(text);
+    const loc = page.getByText(new RegExp(escapeRegex(t), 'i'));
+
+    // Two-sample settle check: absent now AND still absent after the window,
+    // so late-arriving toasts within the window still fail the assertion.
+    if (await PlaywrightEngine.anyVisible(loc)) return false;
+    await page.waitForTimeout(withinMs);
+    return !(await PlaywrightEngine.anyVisible(loc));
+  }
+
+  async assertUrlContains(fragment: string): Promise<boolean> {
+    const page = this.getPage();
+    const f = stripQuotes(fragment).toLowerCase();
+    if (page.url().toLowerCase().includes(f)) return true;
+    // Handle an in-flight redirect before declaring a miss
+    try {
+      await page.waitForURL((url) => url.href.toLowerCase().includes(f), {
+        timeout: DET_URL_TIMEOUT_MS,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async assertElementState(
+    target: string,
+    state: 'enabled' | 'disabled' | 'visible' | 'hidden',
+  ): Promise<boolean> {
+    const page = this.getPage();
+    const locators = detTargetVariants(target).flatMap((t) => [
+      ...buildClickableLocators(page, t),
+      ...buildFillableLocators(page, t),
+    ]);
+    const counts = await Promise.all(locators.map((loc) => loc.count().catch(() => 0)));
+    const matched = locators.filter((_, idx) => (counts[idx] ?? 0) > 0);
+
+    if (state === 'visible') {
+      // Race ALL candidates: a strategy can match a hidden duplicate (e.g. a
+      // collapsed nav clone) — any candidate becoming visible satisfies the
+      // assert. When nothing is in the DOM yet, race everything and let
+      // waitFor catch an async render.
+      const race = matched.length > 0 ? matched : locators;
+      try {
+        await Promise.any(
+          race.map((loc): Promise<void> => {
+            const p = loc.first().waitFor({ state: 'visible', timeout: DET_STATE_TIMEOUT_MS });
+            p.catch(() => {});
+            return p;
+          }),
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    if (matched.length === 0) {
+      // Not in the DOM at all: that satisfies "hidden", nothing else
+      return state === 'hidden';
+    }
+
+    const el = matched[0].first();
+    try {
+      if (state === 'hidden') {
+        await el.waitFor({ state: 'hidden', timeout: DET_STATE_TIMEOUT_MS });
+        return true;
+      }
+      const deadline = Date.now() + DET_STATE_TIMEOUT_MS;
+      for (;;) {
+        const enabled = await el.isEnabled();
+        if (state === 'enabled' ? enabled : !enabled) return true;
+        if (Date.now() >= deadline) return false;
+        await page.waitForTimeout(DET_POLL_INTERVAL_MS);
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  async assertCount(target: string, n: number): Promise<boolean> {
+    const page = this.getPage();
+    const locators = detTargetVariants(target).flatMap((t) => buildClickableLocators(page, t));
+    const deadline = Date.now() + DET_COUNT_TIMEOUT_MS;
+    for (;;) {
+      const counts = await Promise.all(locators.map((loc) => loc.count().catch(() => 0)));
+      const found = counts.find((c) => c > 0);
+      if (found === n || (found === undefined && n === 0)) return true;
+      if (Date.now() >= deadline) return false;
+      await page.waitForTimeout(DET_POLL_INTERVAL_MS);
+    }
   }
 
   async close(): Promise<void> {

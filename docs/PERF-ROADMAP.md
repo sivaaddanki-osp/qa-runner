@@ -34,7 +34,20 @@ Things to verify when first running this against the API:
 
 ---
 
-## ⏳ #2 — Deterministic-first assertions (biggest single win)
+## ✅ #2 — Deterministic-first assertions (biggest single win) — shipped
+
+> Shipped 2026-06-10. Classifier strategy **B** as recommended below
+> (`src/orchestrator/assertion-classifier.ts`, cache in `.qa-cache/`), resolvers
+> in `src/engine/playwright-engine.ts`, routing in
+> `src/orchestrator/assertion-resolver.ts`.
+>
+> **Deviation from the design below:** on deterministic fail, Claude does NOT
+> get the final word. The det verdict is final; Claude provides an explanation
+> + second opinion only, and disagreement is badged "needs review" in the
+> report (`det_mismatch` in stats.json). See
+> `docs/adr/0001-deterministic-verdict-is-final.md`.
+> `--strict-semantic` raises the routing confidence bar from 0.7 to 0.9 rather
+> than dual-running det + AI.
 
 ### Why
 
@@ -292,9 +305,14 @@ await Promise.all(devices.map(async (device) => {
 
 ---
 
-## Telemetry (cross-cutting)
+## ✅ Telemetry (cross-cutting) — shipped
 
-Add a structured run-stats object emitted at the end of every run, written to
+> Shipped 2026-06-10 (`src/telemetry/run-stats.ts`, usage sink in
+> `src/anthropic-client.ts`). Also records per-step phase timings
+> (`actionMs`/`snapshotMs`/`apiMs`/`detMs` on `StepResult.phases`) and
+> classifier cache hits/misses beyond the shape below.
+
+A structured run-stats object emitted at the end of every run, written to
 `.qa-output/<runId>/stats.json`:
 
 ```json

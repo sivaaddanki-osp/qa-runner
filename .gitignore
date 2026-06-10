@@ -6,6 +6,7 @@ dist/
 
 # Test run output
 .qa-output/
+.qa-cache/
 qa-report.html
 qa-report.json
 *.qa-report.html

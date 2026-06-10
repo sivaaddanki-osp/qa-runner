@@ -65,6 +65,21 @@
     .step-explanation { color: #a0aec0; margin-top: 0.25rem; font-size: 0.78rem; }
     .thumb { width: 60px; height: 40px; object-fit: cover; border-radius: 4px; cursor: pointer; border: 1px solid #2d3748; }
 
+    /* Assertion resolution badges */
+    .step-badge { display: inline-block; font-size: 0.65rem; font-weight: 600; padding: 0.1rem 0.4rem; border-radius: 4px; margin-left: 0.4rem; vertical-align: middle; text-transform: uppercase; letter-spacing: 0.04em; }
+    .step-badge.det { background: #1c4532; color: #68d391; }
+    .step-badge.ai { background: #2a4365; color: #63b3ed; }
+    .step-badge.review { background: #744210; color: #f6ad55; }
+    .second-opinion { border-left: 3px solid #f6ad55; padding-left: 0.5rem; color: #f6ad55; }
+
+    /* Needs review */
+    .review-card { background: #1a1d2e; border: 1px solid #744210; border-radius: 8px; padding: 1rem; margin-bottom: 1rem; }
+    .review-meta { font-size: 0.75rem; color: #718096; margin-bottom: 0.5rem; }
+    .review-step { font-family: monospace; font-size: 0.85rem; color: #e2e8f0; margin-bottom: 0.5rem; }
+    .review-verdict { font-size: 0.82rem; margin-top: 0.25rem; }
+    .review-verdict strong { color: #fc8181; }
+    .review-verdict.disagree strong { color: #f6ad55; }
+
     /* Device matrix */
     .matrix-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
     .matrix-table th, .matrix-table td { padding: 0.6rem 1rem; border: 1px solid #2d3748; text-align: center; }
@@ -123,6 +138,12 @@
     <div class="nav-section">Overview</div>
     <div class="nav-item active" onclick="showSection('summary', this)">Summary</div>
     <div class="nav-item" onclick="showSection('anomalies', this)">Anomaly Gallery</div>
+    {{#if hasNeedsReview}}
+    <div class="nav-item" onclick="showSection('review', this)">
+      Needs Review
+      <span class="nav-badge badge-fail">{{needsReviewItems.length}}</span>
+    </div>
+    {{/if}}
     {{#if hasRegressions}}<div class="nav-item" onclick="showSection('regressions', this)">Regression Diffs</div>{{/if}}
     {{#if hasA11y}}<div class="nav-item" onclick="showSection('a11y', this)">Accessibility</div>{{/if}}
     <div class="nav-item" onclick="showSection('matrix', this)">Device Matrix</div>
@@ -150,7 +171,37 @@
       <div class="card"><div class="card-label">Anomalies</div><div class="card-value warn">{{totalAnomalies}}</div></div>
       <div class="card"><div class="card-label">Duration</div><div class="card-value neutral">{{duration}}s</div></div>
     </div>
+    {{#if stats}}
+    <div class="section-title">Run Stats</div>
+    <div class="summary-grid">
+      <div class="card"><div class="card-label">Asserts (deterministic)</div><div class="card-value pass">{{stats.asserts.resolved_deterministic}}/{{stats.asserts.total}}</div></div>
+      <div class="card"><div class="card-label">Asserts (AI)</div><div class="card-value neutral">{{stats.asserts.resolved_ai}}</div></div>
+      <div class="card"><div class="card-label">Claude Calls</div><div class="card-value neutral">{{stats.claude.calls}}</div></div>
+      <div class="card"><div class="card-label">Tokens In / Out</div><div class="card-value neutral" style="font-size:1.2rem">{{stats.claude.input_tokens}} / {{stats.claude.output_tokens}}</div></div>
+      <div class="card"><div class="card-label">Det Mismatches</div><div class="card-value {{#if stats.asserts.det_mismatch}}warn{{else}}neutral{{/if}}">{{stats.asserts.det_mismatch}}</div></div>
+    </div>
+    {{/if}}
   </section>
+
+  <!-- Needs Review -->
+  {{#if hasNeedsReview}}
+  <section id="section-review" class="section" style="display:none">
+    <div class="section-title">Needs Review — deterministic fail, AI disagrees</div>
+    <p style="font-size:0.82rem;color:#a0aec0;margin-bottom:1rem">
+      These steps failed a deterministic check, but the AI second opinion believes they pass.
+      The deterministic verdict stands (step is failed) — a human should settle each one.
+    </p>
+    {{#each needsReviewItems}}
+    <div class="review-card">
+      <div class="review-meta">{{testName}} · {{deviceName}} · det class: {{assertClass}}</div>
+      <div class="review-step">{{stepRaw}}</div>
+      <div class="review-verdict"><strong>Deterministic:</strong> {{error}}</div>
+      <div class="review-verdict disagree"><strong>AI second opinion (disagrees):</strong> {{secondOpinion}}</div>
+      {{#if screenshotBase64}}<img class="thumb" style="margin-top:0.5rem" src="data:image/png;base64,{{screenshotBase64}}" onclick="openLightbox(this.src)" />{{/if}}
+    </div>
+    {{/each}}
+  </section>
+  {{/if}}
 
   <!-- Anomaly Gallery -->
   <section id="section-anomalies" class="section" style="display:none">
@@ -257,7 +308,10 @@
             <tr>
               <td>
                 {{step.raw}}
+                {{#if resolvedBy}}<span class="step-badge {{resolvedBy}}">{{resolvedBy}}</span>{{/if}}
+                {{#if needsReview}}<span class="step-badge review">needs review</span>{{/if}}
                 {{#if claudeExplanation}}<div class="step-explanation">{{claudeExplanation}}</div>{{/if}}
+                {{#if secondOpinion}}<div class="step-explanation second-opinion">AI second opinion (disagrees — verdict stays fail): {{secondOpinion}}</div>{{/if}}
                 {{#if error}}<div class="step-explanation" style="color:#fc8181">{{error}}</div>{{/if}}
               </td>
               <td><span class="step-status {{status}}">{{status}}</span></td>

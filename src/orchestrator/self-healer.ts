@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'fs';
 import { callClaudeApi } from '../anthropic-client.js';
+import type { ClaudeUsageSample } from '../anthropic-client.js';
 import { parseStep } from '../parser/md-parser.js';
 import type { TestStep } from '../types.js';
 
@@ -30,6 +31,12 @@ function parseHealResponse(raw: string): HealSuggestion {
 }
 
 export class SelfHealer {
+  private usageSink?: (sample: ClaudeUsageSample) => void;
+
+  constructor(usageSink?: (sample: ClaudeUsageSample) => void) {
+    this.usageSink = usageSink;
+  }
+
   async healStep(
     step: TestStep,
     error: string,
@@ -56,6 +63,7 @@ Respond with ONLY a fenced JSON block in this exact shape — no prose, no pream
       systemPrompt,
       userPrompt,
       imageBase64: screenshotBase64,
+      usageSink: this.usageSink,
     });
     const suggestion = parseHealResponse(text);
 

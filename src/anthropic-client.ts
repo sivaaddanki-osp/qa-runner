@@ -16,6 +16,17 @@ const MODEL_IDS: Record<ModelTier, string> = {
   sonnet: 'claude-sonnet-4-6',
 };
 
+// One token-usage measurement per API call, emitted via ClaudeCallOptions.usageSink.
+// Defined here (not in telemetry) so the telemetry module depends on the client,
+// never the other way around.
+export interface ClaudeUsageSample {
+  tier: ModelTier;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+}
+
 export interface ClaudeCallOptions {
   userPrompt: string;
   systemPrompt?: string;
@@ -23,6 +34,7 @@ export interface ClaudeCallOptions {
   imageMediaType?: 'image/png' | 'image/jpeg';
   tier?: ModelTier;
   maxTokens?: number;
+  usageSink?: (sample: ClaudeUsageSample) => void;
 }
 
 /**
@@ -43,7 +55,16 @@ export async function callClaudeApi(opts: ClaudeCallOptions): Promise<string> {
 
   if (!client) {
     const combined = systemPrompt ? `${systemPrompt}\n\n${userPrompt}` : userPrompt;
-    return callClaudeSubprocess(combined, imageBase64);
+    const result = await callClaudeSubprocess(combined, imageBase64);
+    // The CLI subprocess reports no token usage — count the call with zeros.
+    opts.usageSink?.({
+      tier,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+    });
+    return result;
   }
 
   const content: Anthropic.MessageParam['content'] = [];
@@ -70,6 +91,14 @@ export async function callClaudeApi(opts: ClaudeCallOptions): Promise<string> {
     max_tokens: maxTokens,
     ...(system ? { system } : {}),
     messages: [{ role: 'user', content }],
+  });
+
+  opts.usageSink?.({
+    tier,
+    inputTokens: msg.usage.input_tokens,
+    outputTokens: msg.usage.output_tokens,
+    cacheReadTokens: msg.usage.cache_read_input_tokens ?? 0,
+    cacheCreationTokens: msg.usage.cache_creation_input_tokens ?? 0,
   });
 
   const block = msg.content.find((b) => b.type === 'text');

@@ -88,6 +88,29 @@ export class ChromeEngine implements IBrowserEngine {
     return Promise.reject(new Error('ChromeEngine.runA11yCheck: engine not launched'));
   }
 
+  assertTextPresent(_text: string): Promise<boolean> {
+    return Promise.reject(new Error('ChromeEngine.assertTextPresent: engine not launched'));
+  }
+
+  assertTextAbsent(_text: string, _withinMs: number): Promise<boolean> {
+    return Promise.reject(new Error('ChromeEngine.assertTextAbsent: engine not launched'));
+  }
+
+  assertUrlContains(_fragment: string): Promise<boolean> {
+    return Promise.reject(new Error('ChromeEngine.assertUrlContains: engine not launched'));
+  }
+
+  assertElementState(
+    _target: string,
+    _state: 'enabled' | 'disabled' | 'visible' | 'hidden',
+  ): Promise<boolean> {
+    return Promise.reject(new Error('ChromeEngine.assertElementState: engine not launched'));
+  }
+
+  assertCount(_target: string, _n: number): Promise<boolean> {
+    return Promise.reject(new Error('ChromeEngine.assertCount: engine not launched'));
+  }
+
   close(): Promise<void> {
     return Promise.resolve();
   }
