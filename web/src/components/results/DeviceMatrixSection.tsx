@@ -1,5 +1,6 @@
 'use client';
 
+import { CircleCheckIcon, CircleXIcon, CircleMinusIcon } from '../icons';
 import type { RunReport, TestStatus } from '@/types/qa-runner';
 
 interface MatrixRow {
@@ -7,10 +8,13 @@ interface MatrixRow {
   cells: { device: string; status: TestStatus | undefined }[];
 }
 
-const CELL_LABEL: Record<TestStatus, { glyph: string; cls: string }> = {
-  pass: { glyph: '✓', cls: 'text-success font-semibold' },
-  fail: { glyph: '✗', cls: 'text-danger font-semibold' },
-  skip: { glyph: '—', cls: 'text-fg-subtle' },
+const CELL_LABEL: Record<
+  TestStatus,
+  { Icon: (p: { className?: string }) => React.ReactNode; cls: string }
+> = {
+  pass: { Icon: CircleCheckIcon, cls: 'text-success' },
+  fail: { Icon: CircleXIcon, cls: 'text-danger' },
+  skip: { Icon: CircleMinusIcon, cls: 'text-fg-subtle' },
 };
 
 export default function DeviceMatrixSection({ report }: { report: RunReport }) {
@@ -52,8 +56,8 @@ export default function DeviceMatrixSection({ report }: { report: RunReport }) {
                 {row.cells.map((cell) => {
                   const meta = cell.status ? CELL_LABEL[cell.status] : CELL_LABEL.skip;
                   return (
-                    <td key={cell.device} className={`px-3.5 py-2 text-center ${meta.cls}`}>
-                      {meta.glyph}
+                    <td key={cell.device} className={`px-3.5 py-2 text-center text-sm ${meta.cls}`}>
+                      <meta.Icon />
                     </td>
                   );
                 })}

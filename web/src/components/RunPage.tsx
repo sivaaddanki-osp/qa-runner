@@ -8,6 +8,7 @@ import ProgressBar from './ProgressBar';
 import ScreenshotModal from './ScreenshotModal';
 import FilterTabs from './FilterTabs';
 import AIGeneratorModal from './AIGeneratorModal';
+import { CircleCheckIcon, CircleXIcon } from './icons';
 import { screenshotUrl } from '@/lib/screenshot-url';
 import type { SSEEvent, RunOptions, RunReport, TestResult, LogLine } from '@/types/qa-runner';
 import type { HistoryEntry } from '@/app/api/run/history/route';
@@ -141,6 +142,11 @@ export default function RunPage() {
 
   // refs
   const esRef = useRef<EventSource | null>(null);
+  // The EventSource's onmessage closure outlives renders — read run id and
+  // file path through refs so handlers see CURRENT values, not the ones
+  // captured when the handler was created (null/'qa.md' on the first run).
+  const runIdRef = useRef<string | null>(null);
+  const filePathRef = useRef('qa.md');
   const pendingHealRef = useRef<{ originalStep: string; healedStep: string; explanation: string } | null>(null);
   const autoSaveHealRef = useRef(true);
   const currentRunningKeyRef = useRef<string | null>(null);
@@ -339,7 +345,7 @@ export default function RunPage() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              filePath,
+              filePath: filePathRef.current,
               originalStep: heal.originalStep,
               healedStep: heal.healedStep,
             }),
@@ -358,8 +364,8 @@ export default function RunPage() {
             status: event.status,
             device: event.device,
             durationMs: event.durationMs,
-            liveSteps: undefined,
-            // Still attach suggestion for manual save if auto-save was off
+            // Keep liveSteps — they remain visible until loadReport swaps in
+            // the rich per-step results at run_complete
             ...(heal && !autoSaveHealRef.current ? { healSuggestion: heal } : {}),
           });
           return next;
@@ -375,7 +381,7 @@ export default function RunPage() {
 
       case 'run_complete':
         setRunStatus('done');
-        if (runId) loadReport(runId);
+        if (runIdRef.current) void loadReport(runIdRef.current);
         break;
 
       case 'run_error':
@@ -406,7 +412,7 @@ export default function RunPage() {
       default:
         break;
     }
-  }, [runId, resetState]);
+  }, [resetState]);
 
   async function loadReport(id: string) {
     try {
@@ -503,6 +509,7 @@ export default function RunPage() {
   const handleStartWithLog = useCallback(async (fp: string, options: RunOptions) => {
     resetState();
     setFilePath(fp);
+    filePathRef.current = fp;
     setRunStatus('running');
     setLastOptions(options);
 
@@ -513,6 +520,7 @@ export default function RunPage() {
     });
     const { runId: id } = await res.json() as { runId: string };
     setRunId(id);
+    runIdRef.current = id;
 
     const es = new EventSource(`/api/run/stream?runId=${id}`);
     esRef.current = es;
@@ -797,8 +805,8 @@ export default function RunPage() {
         )}
         {totalCount > 0 && (
           <span className="ml-auto text-xs text-fg-subtle font-mono">
-            <span className="text-success">{passedCount}✓</span>{' '}
-            <span className="text-danger">{failedCount}✗</span>
+            <span className="inline-flex items-center gap-0.5 text-success">{passedCount}<CircleCheckIcon /></span>{' '}
+            <span className="inline-flex items-center gap-0.5 text-danger">{failedCount}<CircleXIcon /></span>
           </span>
         )}
       </div>
@@ -830,8 +838,8 @@ export default function RunPage() {
           title="Expand panel"
           className={`hidden ${sidebarCollapsed ? 'lg:flex' : 'lg:hidden'} flex-col items-center gap-3 py-3 h-full rounded-xl border border-border bg-surface text-fg-subtle hover:text-fg hover:border-accent/50 transition-colors`}
         >
-          <span className="text-[11px]">⟩</span>
-          <span className="text-[10px] font-mono uppercase tracking-widest [writing-mode:vertical-rl]">
+          <span className="text-sm">⟩</span>
+          <span className="text-caption font-mono uppercase tracking-widest [writing-mode:vertical-rl]">
             Config
           </span>
         </button>
@@ -885,7 +893,7 @@ export default function RunPage() {
                 </span>
               )}
               <span
-                className={`text-fg-subtle text-[10px] transition-transform duration-200 ease-out ${
+                className={`text-fg-subtle text-xs transition-transform duration-200 ease-out ${
                   recorderCollapsed ? '-rotate-90' : ''
                 }`}
               >
@@ -935,7 +943,7 @@ export default function RunPage() {
                     <div className="flex gap-2">
                       <button onClick={handleRecordSave}
                         className={`flex-1 py-2 rounded-lg text-sm font-semibold transition-colors ${recSaved ? 'bg-success-soft border border-success/40 text-success' : 'bg-accent hover:bg-accent-hover text-white'}`}>
-                        {recSaved ? '✓ Saved' : 'Save'}
+                        {recSaved ? <><CircleCheckIcon /> Saved</> : 'Save'}
                       </button>
                       <button onClick={() => { setRecStatus('idle'); setRecSteps([]); recStepsRef.current = []; setRecContent(null); setRecSaved(false); setRecSaveError(null); setRecScreenshotUrl(null); recSessionIdRef.current = null; }}
                         className="px-3 py-2 rounded-lg border border-border-strong hover:border-border-strong text-fg-subtle hover:text-fg-muted text-sm transition-colors" title="Record again">
@@ -956,18 +964,18 @@ export default function RunPage() {
           </div>
         )}
         {runStatus === 'done' && totalCount > 0 && (
-          <div className={`rounded-xl border p-4 text-sm font-semibold flex items-center gap-2.5 shadow-subtle motion-reduce:animate-none ${
+          <div className={`rounded-xl border border-t-2 p-4 text-sm font-semibold flex items-center gap-2.5 shadow-soft motion-reduce:animate-none ${
             failedCount === 0
-              ? 'bg-success-soft border-success/40 text-success animate-glow-green'
-              : 'bg-danger-soft border-danger/40 text-danger animate-glow-red'
+              ? 'bg-success-soft border-success/40 border-t-success text-success animate-glow-green'
+              : 'bg-danger-soft border-danger/40 border-t-danger text-danger animate-glow-red'
           }`}>
-            <span className="text-lg">{failedCount === 0 ? '✓' : '✗'}</span>
+            <span className="text-lg leading-none">{failedCount === 0 ? <CircleCheckIcon /> : <CircleXIcon />}</span>
             <span className="font-serif tracking-tight">{failedCount === 0 ? 'All tests passed' : `${failedCount} test${failedCount !== 1 ? 's' : ''} failed`}</span>
           </div>
         )}
         {runStatus === 'error' && (
-          <div className="rounded-[10px] border border-danger/40 bg-danger-soft p-4 text-sm text-danger flex items-center gap-2.5">
-            <span className="text-base">✗</span>
+          <div className="rounded-xl border border-danger/40 bg-danger-soft p-4 text-sm text-danger flex items-center gap-2.5">
+            <span className="text-base leading-none"><CircleXIcon /></span>
             Run failed — check that the test file path is correct and the CLI is working
           </div>
         )}
@@ -995,8 +1003,8 @@ export default function RunPage() {
                     <span className="text-xs text-fg-subtle">{relativeTime(entry.timestamp)}</span>
                   </div>
                   <div className="flex items-center gap-2 text-xs">
-                    <span className="text-success">{entry.passed}✓</span>
-                    <span className="text-danger">{entry.failed}✗</span>
+                    <span className="inline-flex items-center gap-0.5 text-success">{entry.passed}<CircleCheckIcon /></span>
+                    <span className="inline-flex items-center gap-0.5 text-danger">{entry.failed}<CircleXIcon /></span>
                     {entry.skipped > 0 && <span className="text-fg-subtle">{entry.skipped}—</span>}
                     <span className="text-fg-subtle ml-auto">{(entry.durationMs / 1000).toFixed(1)}s</span>
                   </div>
@@ -1089,7 +1097,7 @@ export default function RunPage() {
                 <div className="bg-surface border border-border rounded-2xl shadow-pop max-w-lg w-full p-0 overflow-hidden" onClick={e => e.stopPropagation()}>
                   <div className="px-6 py-5 border-b border-border bg-warning-soft/60">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-[10px] bg-warning-soft border border-warning/40 flex items-center justify-center text-lg">
+                      <div className="w-10 h-10 rounded-xl bg-warning-soft border border-warning/40 flex items-center justify-center text-lg">
                         <span className="text-warning">⚡</span>
                       </div>
                       <div>
@@ -1269,7 +1277,7 @@ export default function RunPage() {
                                 : 'bg-surface-2 hover:bg-surface-3 text-fg-muted border border-border-strong'
                             }`}
                           >
-                            {recCopied ? '✓ Copied' : '⎘ Copy — paste into qa.md'}
+                            {recCopied ? <><CircleCheckIcon /> Copied</> : '⎘ Copy — paste into qa.md'}
                           </button>
                         </div>
                       </div>
@@ -1415,7 +1423,7 @@ export default function RunPage() {
       {healSavedToast && (
         <div className="fixed bottom-6 right-6 z-50 animate-slide-up">
           <div className="bg-success-soft border border-success/40 text-success rounded-xl px-5 py-3 shadow-card flex items-center gap-3">
-            <span className="text-base">✓</span>
+            <span className="text-base leading-none"><CircleCheckIcon /></span>
             <div>
               <p className="text-sm font-semibold font-serif tracking-tight">Healed step saved</p>
               <p className="text-xs text-success/80 font-mono mt-0.5 max-w-xs truncate">{healSavedToast}</p>

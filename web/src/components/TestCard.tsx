@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import StatusBadge from './StatusBadge';
 import StepRow from './StepRow';
 import SelfHealDiff from './SelfHealDiff';
+import { CircleCheckIcon, CircleXIcon } from './icons';
 import type { TestResult } from '@/types/qa-runner';
 
 interface HealSuggestion {
@@ -32,6 +33,17 @@ interface Props {
   onHealApprove: (original: string, healed: string) => void;
   onHealReject: () => void;
   onRetry: () => void;
+}
+
+const LIVE_STEP_ICONS: [RegExp, string][] = [
+  [/^navigate/i, '↗'], [/^click/i, '↖'], [/^(fill|type|enter)/i, '✎'],
+  [/^(assert|check|verify)/i, '◎'], [/^screenshot/i, '⬜'], [/^wait/i, '◷'],
+  [/^hover/i, '◈'], [/^scroll/i, '⇅'], [/^select/i, '⊞'], [/^press/i, '⌨'],
+];
+
+function liveStepIcon(raw: string): string {
+  const match = LIVE_STEP_ICONS.find(([re]) => re.test(raw.trim()));
+  return match ? match[1] : '·';
 }
 
 function durationColor(ms: number): string {
@@ -92,7 +104,7 @@ export default function TestCard({
   }
 
   return (
-    <div ref={cardRef} className={`rounded-[10px] border ${borderColor} bg-surface/60 overflow-hidden transition-all animate-slide-up`}>
+    <div ref={cardRef} className={`rounded-xl border ${borderColor} bg-surface/60 shadow-soft overflow-hidden transition-all animate-slide-up`}>
       <div
         className="w-full flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-surface-2/60 transition-colors"
         onClick={() => setExpanded(!expanded)}
@@ -132,7 +144,7 @@ export default function TestCard({
                 : 'text-fg-subtle hover:text-fg-muted hover:bg-surface-2'
             }`}
           >
-            {copied ? '✓' : '⎘'}
+            {copied ? <CircleCheckIcon /> : '⎘'}
           </button>
         </div>
 
@@ -141,25 +153,41 @@ export default function TestCard({
 
       {expanded && (
         <div className="border-t border-border p-3 space-y-1 animate-fade-in">
-          {/* Live steps while running */}
-          {status === 'running' && hasLiveSteps && (
+          {/* Live steps — shown while running AND after finish until the rich
+              report replaces them at run completion */}
+          {!hasSteps && hasLiveSteps && (
             <div className="space-y-1 mb-2">
-              {liveSteps?.map((s, i) => (
-                <div
-                  key={i}
-                  className={`flex items-center gap-2 py-1.5 px-3 rounded text-xs font-mono ${
-                    s.failed ? 'bg-danger-soft text-danger' : i === (liveSteps.length - 1) ? 'bg-accent-soft/60 text-accent' : 'text-fg-subtle'
-                  }`}
-                >
-                  <span className="shrink-0">
-                    {s.failed ? '✗' : i === (liveSteps.length - 1) ? '▶' : '✓'}
-                  </span>
-                  {s.raw}
-                  {i === (liveSteps.length - 1) && !s.failed && (
-                    <span className="ml-auto w-3 h-3 border border-accent border-t-transparent rounded-full animate-spin" />
-                  )}
+              {liveSteps?.map((s, i) => {
+                const isCurrent = status === 'running' && i === liveSteps.length - 1;
+                return (
+                  <div
+                    key={i}
+                    className={`flex items-center gap-2.5 py-1.5 px-3 rounded text-xs font-mono ${
+                      s.failed ? 'bg-danger-soft text-danger' : isCurrent ? 'bg-accent-soft/60 text-accent' : 'text-fg-subtle'
+                    }`}
+                  >
+                    <span className="shrink-0">
+                      {s.failed ? (
+                        <CircleXIcon />
+                      ) : isCurrent ? (
+                        '▶'
+                      ) : (
+                        <CircleCheckIcon className="text-success" />
+                      )}
+                    </span>
+                    <span className="shrink-0 w-4 text-center text-fg-subtle">{liveStepIcon(s.raw)}</span>
+                    <span className="flex-1 min-w-0 truncate">{s.raw}</span>
+                    {isCurrent && !s.failed && (
+                      <span className="ml-auto w-3 h-3 border border-accent border-t-transparent rounded-full animate-spin shrink-0" />
+                    )}
+                  </div>
+                );
+              })}
+              {status !== 'running' && (
+                <div className="text-micro text-fg-subtle px-3 py-1">
+                  detailed step results load when the run finishes…
                 </div>
-              ))}
+              )}
             </div>
           )}
 

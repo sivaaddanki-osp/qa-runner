@@ -1,5 +1,7 @@
 # The web dashboard uses an "editorial instrument" design language
 
+> Status: superseded by [ADR-0003](0003-warm-enterprise-design-language.md)
+
 The dashboard intentionally does not look like a stock shadcn/zinc admin panel.
 The design language is "editorial instrument": creamy paper background with a
 plum-warmed neutral ramp (every grey is tinted toward the violet accent's

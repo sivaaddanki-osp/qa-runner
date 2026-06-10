@@ -31,15 +31,16 @@ const config: Config = {
         warning: 'rgb(var(--color-warning) / <alpha-value>)',
         'warning-soft': 'rgb(var(--color-warning-soft) / <alpha-value>)',
       },
-      // Named editorial type scale — use these instead of ad-hoc text-[Npx]
+      // Named type scale — chrome is comfortable (14px body), data surfaces
+      // stay on micro/caption/label. Use these instead of ad-hoc text-[Npx].
       fontSize: {
         micro: ['0.625rem', { lineHeight: '0.875rem', letterSpacing: '0.02em' }],
         caption: ['0.6875rem', { lineHeight: '1rem', letterSpacing: '0.01em' }],
-        label: ['0.75rem', { lineHeight: '1.125rem' }],
-        body: ['0.8125rem', { lineHeight: '1.25rem' }],
-        title: ['0.9375rem', { lineHeight: '1.375rem', letterSpacing: '-0.01em' }],
-        display: ['1.25rem', { lineHeight: '1.625rem', letterSpacing: '-0.02em' }],
-        'display-lg': ['1.75rem', { lineHeight: '2.125rem', letterSpacing: '-0.025em' }],
+        label: ['0.8125rem', { lineHeight: '1.25rem' }],
+        body: ['0.875rem', { lineHeight: '1.375rem' }],
+        title: ['1rem', { lineHeight: '1.5rem', letterSpacing: '-0.01em' }],
+        display: ['1.375rem', { lineHeight: '1.75rem', letterSpacing: '-0.015em' }],
+        'display-lg': ['2rem', { lineHeight: '2.375rem', letterSpacing: '-0.02em' }],
       },
       transitionTimingFunction: {
         premium: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
@@ -49,6 +50,7 @@ const config: Config = {
       },
       boxShadow: {
         subtle: '0 1px 2px 0 rgb(0 0 0 / 0.04), 0 1px 3px 0 rgb(0 0 0 / 0.06)',
+        soft: '0 1px 3px rgb(0 0 0 / 0.06), 0 1px 2px rgb(0 0 0 / 0.04)',
         card: '0 1px 3px 0 rgb(0 0 0 / 0.05), 0 4px 14px -2px rgb(0 0 0 / 0.06)',
         pop: '0 10px 30px -10px rgb(0 0 0 / 0.25), 0 4px 12px -4px rgb(0 0 0 / 0.1)',
       },

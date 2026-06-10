@@ -10,7 +10,7 @@ interface Props {
 
 export default function SelfHealDiff({ original, healed, explanation, onApprove, onReject }: Props) {
   return (
-    <div className="mt-3 rounded-[10px] border border-warning/40 bg-warning-soft/40 overflow-hidden animate-slide-up">
+    <div className="mt-3 rounded-xl border border-warning/40 bg-warning-soft/40 overflow-hidden animate-slide-up">
       <div className="flex items-center gap-2 px-4 py-2.5 bg-warning-soft/70 border-b border-warning/30">
         <div className="w-6 h-6 rounded-md bg-warning-soft flex items-center justify-center text-sm">
           <span className="text-warning">⚡</span>

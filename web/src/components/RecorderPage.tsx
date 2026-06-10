@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { CircleCheckIcon } from './icons';
 import type { SSEEvent } from '@/types/qa-runner';
 
 type RecorderStatus = 'idle' | 'starting' | 'recording' | 'done';
@@ -556,7 +557,7 @@ export default function RecorderPage() {
                         : 'bg-surface-2 hover:bg-surface-3 text-fg-muted border border-border-strong hover:border-border-strong'
                     }`}
                   >
-                    {copied ? '✓ Copied to clipboard' : '⎘ Copy — paste into qa.md'}
+                    {copied ? <><CircleCheckIcon /> Copied to clipboard</> : '⎘ Copy — paste into qa.md'}
                   </button>
                   <div className="flex items-center gap-2">
                     <input
@@ -574,7 +575,7 @@ export default function RecorderPage() {
                           : 'bg-accent hover:bg-accent-hover text-white'
                       }`}
                     >
-                      {saved ? '✓ Saved' : 'Save to file'}
+                      {saved ? <><CircleCheckIcon /> Saved</> : 'Save to file'}
                     </button>
                   </div>
                 </div>

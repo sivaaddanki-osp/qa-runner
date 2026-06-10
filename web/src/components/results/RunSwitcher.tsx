@@ -33,8 +33,8 @@ export default function RunSwitcher({
       >
         {history.map((entry) => (
           <option key={entry.runId} value={entry.runId}>
-            {entry.runId} · {entry.filePath || 'unknown'} · {entry.passed}✓ {entry.failed}✗ ·{' '}
-            {relativeTime(entry.timestamp)}
+            {entry.runId} · {entry.filePath || 'unknown'} · {entry.passed} pass / {entry.failed}{' '}
+            fail · {relativeTime(entry.timestamp)}
           </option>
         ))}
       </select>

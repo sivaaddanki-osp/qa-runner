@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { CircleCheckIcon } from './icons';
 
 export default function SettingsPage() {
   const [apiKey, setApiKey] = useState('');
@@ -50,7 +51,7 @@ export default function SettingsPage() {
                 : 'bg-accent hover:bg-accent-hover text-white shadow-subtle hover:shadow-card'
             }`}
           >
-            {saved ? '✓ Saved' : 'Save Settings'}
+            {saved ? <><CircleCheckIcon /> Saved</> : 'Save Settings'}
           </button>
         </div>
       </div>

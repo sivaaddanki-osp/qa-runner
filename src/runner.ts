@@ -159,8 +159,12 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
   const jsonPath = htmlPath.replace(/\.html$/, '.json');
   generateHtmlReport(report, htmlPath);
   generateJsonReport(report, jsonPath);
-  // Always keep a copy in the run directory so the web UI can discover CLI runs
-  generateJsonReport(report, join(outputDir, 'qa-report.json'));
+  // Keep a copy in the run directory so the web UI can discover CLI runs —
+  // but not when the output already targets a .qa-output run dir (web-initiated
+  // runs), which would create a duplicate run in the web UI's history.
+  if (!htmlPath.replace(/\\/g, '/').includes('.qa-output/')) {
+    generateJsonReport(report, join(outputDir, 'qa-report.json'));
+  }
   const statsPath = report.stats ? writeRunStats(outputDir, report.stats) : undefined;
 
   process.stdout.write(`\nReport: ${htmlPath}\n`);

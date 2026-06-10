@@ -4,21 +4,21 @@
 
 @layer base {
   :root {
-    /* Light theme — "editorial instrument": creamy paper, plum-warmed ink ramp.
-       Every neutral is tinted a few degrees toward warm violet so text, borders
-       and paper agree in temperature with the accent. */
-    --color-app: 249 247 243;           /* creamy paper */
-    --color-surface: 255 255 255;       /* white cards = instrument surfaces */
-    --color-surface-2: 244 241 236;
-    --color-surface-3: 235 231 224;
-    --color-border: 233 229 222;        /* warm hairline */
-    --color-border-strong: 211 205 196;
-    --color-fg: 33 30 38;               /* plum ink, not zinc black */
-    --color-fg-muted: 92 86 100;
-    --color-fg-subtle: 144 137 152;
-    --color-accent: 91 33 182;          /* violet-800 — unchanged */
-    --color-accent-hover: 76 29 149;
-    --color-accent-soft: 237 232 252;
+    /* Light theme — "warm enterprise, instrument-tempered": linen canvas,
+       navy-ink text (the classic trust pairing), taupe mid-tones, deep
+       ink-blue accent. Status hues are the print-like viridian/carmine/ochre set. */
+    --color-app: 247 245 240;           /* warm linen */
+    --color-surface: 255 255 255;       /* white cards */
+    --color-surface-2: 242 240 234;
+    --color-surface-3: 233 230 222;
+    --color-border: 231 228 220;        /* quiet — shadows carry depth now */
+    --color-border-strong: 209 204 194;
+    --color-fg: 28 36 51;               /* navy ink */
+    --color-fg-muted: 90 96 110;
+    --color-fg-subtle: 139 144 158;
+    --color-accent: 30 58 138;          /* deep ink blue */
+    --color-accent-hover: 38 70 160;
+    --color-accent-soft: 226 233 250;
     --color-accent-fg: 255 255 255;
     --color-success: 13 110 83;         /* viridian — inkier than emerald */
     --color-success-soft: 224 242 234;
@@ -35,20 +35,20 @@
   }
 
   html.dark {
-    /* Dark theme — plum-warmed graphite, same temperature logic as light */
-    --color-app: 14 13 18;
-    --color-surface: 21 20 27;
-    --color-surface-2: 29 27 37;
-    --color-surface-3: 39 36 48;
-    --color-border: 44 41 54;
-    --color-border-strong: 64 60 76;
-    --color-fg: 240 238 244;
-    --color-fg-muted: 166 161 175;
-    --color-fg-subtle: 120 114 130;
-    --color-accent: 167 139 250;        /* violet-400 — unchanged */
-    --color-accent-hover: 196 181 253;
-    --color-accent-soft: 48 36 84;
-    --color-accent-fg: 17 17 22;
+    /* Dark theme — deep slate-navy, equal citizen, same temperature logic */
+    --color-app: 12 14 20;
+    --color-surface: 18 21 29;
+    --color-surface-2: 25 29 39;
+    --color-surface-3: 33 38 50;
+    --color-border: 42 47 60;
+    --color-border-strong: 62 68 84;
+    --color-fg: 238 240 245;
+    --color-fg-muted: 158 163 175;
+    --color-fg-subtle: 112 118 132;
+    --color-accent: 129 156 240;        /* cornflower-indigo, lifted for dark */
+    --color-accent-hover: 155 178 248;
+    --color-accent-soft: 30 41 72;
+    --color-accent-fg: 14 18 30;
     --color-success: 64 201 151;        /* viridian, lifted for dark */
     --color-success-soft: 17 46 37;
     --color-danger: 239 105 132;        /* carmine, lifted for dark */
@@ -118,7 +118,7 @@
            disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-primary {
-    @apply btn bg-accent text-accent-fg hover:bg-accent-hover active:scale-[0.98];
+    @apply btn bg-accent text-accent-fg hover:bg-accent-hover active:scale-[0.98] shadow-soft;
   }
   .btn-secondary {
     @apply btn bg-surface-2 text-fg border border-border hover:bg-surface-3 active:scale-[0.98];
@@ -126,25 +126,29 @@
   .btn-ghost {
     @apply btn text-fg-muted hover:text-fg hover:bg-surface-2;
   }
-  /* Hairline-first surfaces: the border carries the structure, shadows are
-     reserved for floating layers (modals, drawers, toasts). */
+  /* Shadow-first surfaces (warm enterprise): soft single-layer shadows carry
+     depth, borders stay quiet; `pop` is reserved for floating layers. */
   .card {
-    @apply bg-surface border border-border rounded-[10px];
+    @apply bg-surface border border-border/70 rounded-xl shadow-soft;
+  }
+  /* Signature: the "letterhead keyline" — a 2px accent rule across the top of
+     primary cards, like the rule on a bank document. */
+  .card-key {
+    @apply card border-t-2 border-t-accent;
   }
   .input {
-    @apply bg-surface border border-border rounded-lg px-3 py-2 text-sm text-fg
+    @apply bg-surface border border-border rounded-[10px] px-3 py-2 text-sm text-fg
            placeholder:text-fg-subtle focus:outline-none focus:ring-2 focus:ring-accent/40
            focus:border-accent transition-all;
   }
   .chip {
-    @apply inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-caption font-medium
+    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-caption font-medium
            bg-surface-2 text-fg-muted border border-border;
   }
   .card-hover {
-    @apply transition-all ease-premium hover:-translate-y-px hover:border-border-strong;
+    @apply transition-all ease-premium hover:-translate-y-px hover:shadow-card hover:border-border-strong;
   }
-  /* Editorial section header: serif title with a hairline rule running to the
-     right edge — used to "unbox" document-like pages (Results). */
+  /* Section header: serif title with a hairline rule running to the right edge */
   .section-header {
     @apply flex items-center gap-3 text-title font-serif font-semibold text-fg tracking-tight
            after:content-[''] after:flex-1 after:h-px after:bg-border;

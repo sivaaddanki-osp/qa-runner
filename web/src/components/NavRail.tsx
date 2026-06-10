@@ -24,18 +24,18 @@ function NavLinks({ collapsed }: { collapsed: boolean }) {
             key={item.href}
             href={item.href}
             title={collapsed ? item.label : undefined}
-            className={`relative flex items-center gap-3 h-9 rounded-md px-2.5 text-sm font-medium tracking-tight
+            className={`relative flex items-center gap-3 h-10 rounded-[10px] px-2.5 text-label font-medium tracking-tight
               whitespace-nowrap overflow-hidden transition-all ease-premium ${
                 active
-                  ? 'text-fg bg-surface-2 shadow-subtle'
-                  : 'text-fg-muted hover:text-fg hover:bg-surface-2/50'
+                  ? 'text-accent bg-accent-soft/70'
+                  : 'text-fg-muted hover:text-fg hover:bg-surface-2/60'
               }`}
           >
             {active && (
               <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-accent" />
             )}
             <span
-              className={`text-[11px] w-4 text-center shrink-0 ${active ? 'text-accent' : 'text-fg-subtle'}`}
+              className={`text-base leading-none w-5 text-center shrink-0 ${active ? 'text-accent' : 'text-fg-subtle'}`}
             >
               {item.icon}
             </span>
@@ -94,7 +94,7 @@ export default function NavRail() {
             title={collapsed ? 'Expand navigation' : 'Collapse navigation'}
             className="flex items-center gap-3 h-9 rounded-md px-2.5 text-sm text-fg-muted hover:text-fg hover:bg-surface-2/50 transition-colors whitespace-nowrap overflow-hidden"
           >
-            <span className="text-[11px] w-4 text-center shrink-0">{collapsed ? '⟩' : '⟨'}</span>
+            <span className="text-sm w-5 text-center shrink-0">{collapsed ? '⟩' : '⟨'}</span>
             <span
               className={`transition-opacity duration-150 ${
                 collapsed ? 'opacity-0 w-0' : 'opacity-100'

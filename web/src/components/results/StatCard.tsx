@@ -21,7 +21,7 @@ const TONE_CLASS: Record<NonNullable<StatCardProps['tone']>, string> = {
 export default function StatCard({ label, value, suffix, tone = 'neutral', hint }: StatCardProps) {
   const display = useCountUp(value);
   return (
-    <div className="card card-hover p-4">
+    <div className="card-key card-hover p-4">
       <div className="text-[10px] font-semibold text-fg-subtle uppercase tracking-widest">
         {label}
       </div>

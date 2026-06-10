@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { CircleCheckIcon } from './icons';
 
 interface ElementInfo {
   tag: string;
@@ -489,7 +490,7 @@ export default function BrowserPreview({
                 : 'bg-accent hover:bg-accent text-white disabled:opacity-40'
             }`}
           >
-            {saving ? 'Saving…' : saveSuccess ? '✓ Saved' : 'Save as test'}
+            {saving ? 'Saving…' : saveSuccess ? <><CircleCheckIcon /> Saved</> : 'Save as test'}
           </button>
         </div>
       </div>

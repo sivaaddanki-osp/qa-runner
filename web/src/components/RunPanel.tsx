@@ -59,13 +59,13 @@ export default function RunPanel({
 
   return (
     <>
-      <div className="bg-surface border border-border rounded-xl overflow-hidden shadow-subtle">
+      <div className="card-key overflow-hidden">
         {/* Header — always visible, clickable to collapse */}
         <button
           onClick={onCollapse}
           className="w-full flex items-center justify-between px-4 py-3 hover:bg-surface-2/40 transition-colors group"
         >
-          <span className="text-xs font-serif font-semibold text-fg tracking-tight">Configuration</span>
+          <span className="text-label font-serif font-semibold text-fg tracking-tight">Configuration</span>
           <span
             className={`text-fg-subtle text-[10px] transition-transform duration-200 ease-out ${
               collapsed ? '-rotate-90' : ''

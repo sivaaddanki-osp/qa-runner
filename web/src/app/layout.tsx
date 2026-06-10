@@ -1,26 +1,28 @@
 import type { Metadata } from 'next';
-import { Inter, Fraunces, JetBrains_Mono } from 'next/font/google';
+import { Public_Sans, Source_Serif_4, IBM_Plex_Mono } from 'next/font/google';
 import './globals.css';
 import NavRail from '@/components/NavRail';
 import MobileTopBar from '@/components/MobileTopBar';
 import { ThemeProvider, THEME_INIT_SCRIPT } from '@/components/ThemeProvider';
 import { SidebarProvider, RAIL_INIT_SCRIPT } from '@/components/SidebarProvider';
 
-const inter = Inter({
+// Trust-first stack: Public Sans (institutional UI face), Source Serif 4
+// (quietly authoritative display), IBM Plex Mono (sturdy data literals).
+const publicSans = Public_Sans({
   subsets: ['latin'],
   variable: '--font-sans',
   display: 'swap',
 });
 
-const fraunces = Fraunces({
+const sourceSerif = Source_Serif_4({
   subsets: ['latin'],
   variable: '--font-serif',
   display: 'swap',
-  axes: ['opsz', 'SOFT'],
 });
 
-const jetbrains = JetBrains_Mono({
+const plexMono = IBM_Plex_Mono({
   subsets: ['latin'],
+  weight: ['400', '500', '600'],
   variable: '--font-mono',
   display: 'swap',
 });
@@ -34,7 +36,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${fraunces.variable} ${jetbrains.variable} theme-loading`}
+      className={`${publicSans.variable} ${sourceSerif.variable} ${plexMono.variable} theme-loading`}
       suppressHydrationWarning
     >
       <head>

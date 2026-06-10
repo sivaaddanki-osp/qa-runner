@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { CircleCheckIcon } from './icons';
 
 interface Props {
   defaultUrl?: string;
@@ -126,7 +127,7 @@ export default function AIGeneratorModal({ defaultUrl = 'http://localhost:3000',
                       : 'border border-border-strong hover:border-border-strong text-fg-muted hover:text-white'
                   }`}
                 >
-                  {saved ? '✓ Saved' : 'Save'}
+                  {saved ? <><CircleCheckIcon /> Saved</> : 'Save'}
                 </button>
                 <button
                   onClick={handleSaveAndRun}

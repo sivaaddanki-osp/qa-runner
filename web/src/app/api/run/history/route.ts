@@ -69,11 +69,30 @@ function scanReportEntries(): HistoryEntry[] {
   }
 }
 
+// Web runs spawn the CLI, which uses its own internal runId — the same run can
+// surface once from history.json (web id) and once or twice from the directory
+// scan (web output dir + CLI internal dir). Totals are NOT a safe dedupe key
+// (repeat runs of one fixture collide); time identity is: a scanned report's
+// start + duration lands within seconds of its history entry's end timestamp.
+const SAME_RUN_WINDOW_MS = 15000;
+
 export async function GET() {
+  const fromHistory = readHistory();
+  const historyEnds = fromHistory.map((e) => e.timestamp);
   const merged = new Map<string, HistoryEntry>();
-  for (const entry of scanReportEntries()) merged.set(entry.runId, entry);
+  const seenScan = new Set<string>();
+  for (const entry of scanReportEntries()) {
+    // identical report copies across two directories share start + duration
+    const copyKey = `${entry.timestamp}:${entry.durationMs}`;
+    if (seenScan.has(copyKey)) continue;
+    seenScan.add(copyKey);
+    // a web-initiated run already recorded in history.json ended ≈ start + duration
+    const end = entry.timestamp + entry.durationMs;
+    if (historyEnds.some((t) => Math.abs(t - end) < SAME_RUN_WINDOW_MS)) continue;
+    merged.set(entry.runId, entry);
+  }
   // history.json entries win — they carry per-test results the scan lacks
-  for (const entry of readHistory()) merged.set(entry.runId, entry);
+  for (const entry of fromHistory) merged.set(entry.runId, entry);
   const history = [...merged.values()].sort((a, b) => b.timestamp - a.timestamp).slice(0, 50);
   return NextResponse.json({ history });
 }
