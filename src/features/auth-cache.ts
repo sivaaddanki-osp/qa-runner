@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, statSync } from 'fs';
-import type { BrowserContext } from '@playwright/test';
+import type { BrowserContext } from 'playwright-core';
 
 interface CachedAuthState {
   cookies: Array<{

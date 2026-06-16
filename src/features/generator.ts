@@ -1,5 +1,5 @@
 import { writeFileSync } from 'fs';
-import { chromium } from '@playwright/test';
+import { chromium } from 'playwright-core';
 import { callClaude } from '../claude-code-client.js';
 
 function parseGeneratorResponse(raw: string): string {

@@ -1,28 +1,25 @@
 export const runtime = 'nodejs';
 
 import { NextRequest, NextResponse } from 'next/server';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'fs';
-import { join } from 'path';
-import { ROOT_DIR } from '@/lib/file-utils';
+import { readConfig, writeConfig } from '@/lib/qa-config';
 
-const ENV_LOCAL = join(ROOT_DIR, 'web', '.env.local');
+// Reports whether a BYOK key is configured (drives the first-run prompt).
+export async function GET() {
+  const { anthropicApiKey } = readConfig();
+  return NextResponse.json({ hasApiKey: Boolean(anthropicApiKey || process.env.ANTHROPIC_API_KEY) });
+}
 
 export async function POST(req: NextRequest) {
-  const body = (await req.json()) as Record<string, string>;
+  const body = (await req.json()) as { ANTHROPIC_API_KEY?: string };
+  const apiKey = body.ANTHROPIC_API_KEY;
 
-  let existing = existsSync(ENV_LOCAL) ? readFileSync(ENV_LOCAL, 'utf-8') : '';
-
-  for (const [key, value] of Object.entries(body)) {
-    if (!value) continue;
-    const regex = new RegExp(`^${key}=.*$`, 'm');
-    const line = `${key}=${value}`;
-    if (regex.test(existing)) {
-      existing = existing.replace(regex, line);
-    } else {
-      existing += (existing.endsWith('\n') ? '' : '\n') + line + '\n';
-    }
+  if (typeof apiKey === 'string' && apiKey.trim()) {
+    const trimmed = apiKey.trim();
+    // Persist to ~/.qa-runner/config.json and apply to the running server so the
+    // next spawned `qa-runner run` (which inherits process.env) sees it without a restart.
+    writeConfig({ anthropicApiKey: trimmed });
+    process.env.ANTHROPIC_API_KEY = trimmed;
   }
 
-  writeFileSync(ENV_LOCAL, existing, 'utf-8');
   return NextResponse.json({ ok: true });
 }

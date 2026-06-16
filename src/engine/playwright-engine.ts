@@ -7,7 +7,7 @@ import {
   type Page,
   type Locator,
   type BrowserContextOptions,
-} from '@playwright/test';
+} from 'playwright-core';
 import type { IBrowserEngine } from './interface.js';
 import type {
   DeviceProfile,

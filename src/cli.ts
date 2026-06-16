@@ -4,6 +4,8 @@ import { run } from './runner.js';
 import { generateTestsFromUrl } from './features/generator.js';
 import { recordSession } from './features/recorder.js';
 import { startWatchMode } from './features/watch-mode.js';
+import { isChromiumInstalled, installChromium } from './browser-install.js';
+import { startUi } from './ui-command.js';
 import type { CLIOptions, Engine, NetworkProfile, ReportFormat } from './types.js';
 
 function isEngine(value: string): value is Engine {
@@ -152,6 +154,36 @@ program
   .action(async (url: string, opts: RecordOpts) => {
     const output = str(opts.output, 'recorded.qa.md');
     await recordSession(url, output);
+  });
+
+interface UiCmdOpts {
+  port: unknown;
+  open: unknown;
+}
+
+program
+  .command('ui')
+  .description('Launch the companion web UI for the current project')
+  .option('--port <number>', 'Port to serve the UI on', '4100')
+  .option('--no-open', 'Do not open a browser automatically')
+  .action(async (opts: UiCmdOpts) => {
+    const rawPort = typeof opts.port === 'string' ? parseInt(opts.port, 10) : NaN;
+    await startUi({
+      port: Number.isNaN(rawPort) ? 4100 : rawPort,
+      open: opts.open !== false,
+    });
+  });
+
+program
+  .command('install-browsers')
+  .description('Download the Chromium build Playwright needs (one-time, cached)')
+  .action(async () => {
+    if (isChromiumInstalled()) {
+      process.stdout.write('Chromium is already installed.\n');
+      return;
+    }
+    await installChromium();
+    process.stdout.write('Chromium installed.\n');
   });
 
 program.parse();

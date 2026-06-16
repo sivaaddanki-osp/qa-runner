@@ -3,6 +3,8 @@ node_modules/
 
 # Build output
 dist/
+web-dist/
+web/.next/
 
 # Test run output
 .qa-output/

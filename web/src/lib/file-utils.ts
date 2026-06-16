@@ -1,8 +1,11 @@
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync, mkdirSync } from 'fs';
 import { join, resolve, relative, dirname } from 'path';
 
-// process.cwd() in Next.js = the web/ directory; one level up is the repo root
-export const ROOT_DIR = resolve(process.cwd(), '..');
+// The project the UI operates on. `qa-runner ui` sets QA_RUNNER_PROJECT_DIR to the
+// user's working directory (where their .qa.md files and .qa-output/ live). In local
+// dev (`next dev` from web/) the var is unset, so we fall back to the repo root one
+// level up — preserving today's behavior.
+export const ROOT_DIR = process.env.QA_RUNNER_PROJECT_DIR ?? resolve(process.cwd(), '..');
 
 /** Guard against path traversal — ensure resolved path stays inside ROOT_DIR */
 export function safePath(inputPath: string): string {

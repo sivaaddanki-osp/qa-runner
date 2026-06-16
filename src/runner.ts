@@ -12,6 +12,8 @@ import { generateJsonReport, getExitCode } from './reporter/json-reporter.js';
 import { diffScreenshots } from './features/regression-differ.js';
 import { sendNotification } from './features/notifier.js';
 import { RunStatsCollector, writeRunStats } from './telemetry/run-stats.js';
+import { loadApiKeyIntoEnv } from './config.js';
+import { ensureChromium } from './browser-install.js';
 import type { IBrowserEngine } from './engine/interface.js';
 import type { CLIOptions, RunReport, SuiteResult, TestResult } from './types.js';
 
@@ -51,6 +53,12 @@ function loadEnvFile(envPath: string): void {
 
 export async function run(input: string, options: CLIOptions): Promise<number> {
   if (options.env) loadEnvFile(options.env);
+  // BYOK fallback: use the machine-level key from ~/.qa-runner/config.json when
+  // no key came from the shell or an --env file.
+  loadApiKeyIntoEnv();
+  // The Playwright engine needs a Chromium build; fetch it on first use (the
+  // Chrome engine drives a separately-managed browser and needs nothing here).
+  if (options.engine === 'playwright') await ensureChromium();
   const runId = randomUUID().slice(0, 8);
   const runStart = Date.now();
   const outputDir = join(process.cwd(), '.qa-output', runId);

@@ -7,6 +7,7 @@ import { mkdirSync } from 'fs';
 import { join } from 'path';
 import { registerRun, emitLine, setRunStatus } from '@/lib/process-registry';
 import { ROOT_DIR } from '@/lib/file-utils';
+import { cliInvocation } from '@/lib/cli-command';
 import type { RunOptions } from '@/types/qa-runner';
 
 interface StartBody {
@@ -24,9 +25,9 @@ export async function POST(req: NextRequest) {
 
   const reportPath = join('.qa-output', runId, 'qa-report.json');
 
+  const { cmd, baseArgs } = cliInvocation();
   const args: string[] = [
-    'tsx',
-    'src/cli.ts',
+    ...baseArgs,
     'run',
     filePath,
     '--output', reportPath.replace(/\\/g, '/'),
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
   if (options.route) args.push('--route', options.route);
   if (options.env) args.push('--env', options.env);
 
-  const child = spawn('npx', args, {
+  const child = spawn(cmd, args, {
     cwd: ROOT_DIR,
     env: process.env,
     shell: true,

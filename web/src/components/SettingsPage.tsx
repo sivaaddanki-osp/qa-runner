@@ -23,7 +23,7 @@ export default function SettingsPage() {
       <div>
         <h1 className="text-2xl font-serif font-semibold text-fg tracking-tight">Settings</h1>
         <p className="text-sm text-fg-subtle mt-2 leading-relaxed">
-          Configure your QA runner instance. Changes persist to <code className="text-accent font-mono text-xs">web/.env.local</code>.
+          Configure your QA runner instance. Changes persist to <code className="text-accent font-mono text-xs">~/.qa-runner/config.json</code>.
         </p>
       </div>
 

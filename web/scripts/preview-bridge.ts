@@ -6,7 +6,7 @@
  * Command: { id: string, type: 'navigate'|'screenshot'|'inspect'|'click'|'scroll', ...args }
  * Response: { id: string, ...result }
  */
-import { chromium } from '@playwright/test';
+import { chromium } from 'playwright-core';
 import * as readline from 'readline';
 
 interface Command {

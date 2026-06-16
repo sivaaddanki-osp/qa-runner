@@ -45,12 +45,59 @@ One bullet line of a test (`Navigate`, `Click`, `Assert`, …) parsed into a typ
 **Suite**:
 One `.qa.md` file: frontmatter config plus its tests.
 
+**Organization**:
+_Deferred (post-v1 — see [ADR-0005](docs/adr/0005-local-companion-ui-defer-saas.md))._
+The tenancy unit of the cloud product; owns Projects and members. Every user gets a personal Organization at signup.
+
+**Project**:
+_Deferred (post-v1 — see [ADR-0005](docs/adr/0005-local-companion-ui-defer-saas.md))._
+A registered application under test in the cloud; owns Test Files, Runs, and Project Tokens. Belongs to one Organization.
+_Avoid_: using "project" for the local repo/workspace
+
+**Companion UI**:
+The local web app (the `web/` Next.js app, built `standalone`) launched by `qa-runner ui` in
+a user's project. The primary way humans drive runs in v1; it spawns the CLI and reads its
+stdout. The CLI is the headless entry point for CI/CD.
+
+**Local Mode**:
+Operation with no account: test files on disk are authoritative, results stay on the local
+filesystem (`.qa-output/`). In v1 this is the **only** mode — whether runs are driven from the
+CLI or the Companion UI.
+
+**Cloud Mode**:
+_Deferred (post-v1 — see [ADR-0005](docs/adr/0005-local-companion-ui-defer-saas.md))._
+CLI operation against a linked Project: test files come from the cloud, execution stays local,
+results are recorded in the cloud.
+
+**Test File Version**:
+_Deferred (post-v1 — see [ADR-0005](docs/adr/0005-local-companion-ui-defer-saas.md))._
+An immutable snapshot of a Test File's content; every edit, push, recording, generation, or approved heal produces a new one.
+
+**Heal Proposal**:
+_Deferred (post-v1 — see [ADR-0005](docs/adr/0005-local-companion-ui-defer-saas.md))._
+A self-healed step awaiting human review in Cloud Mode; approval turns it into a new Test File Version. In v1, heals rewrite the file on disk in place (Local Mode).
+
+**Project Token**:
+_Deferred (post-v1 — see [ADR-0005](docs/adr/0005-local-companion-ui-defer-saas.md))._
+A revocable credential scoped to one Project, used by CI runners in place of a user login.
+
+**Run**:
+One CLI execution of a Project's tests (laptop or CI); in Cloud Mode it is recorded as the cloud's unit of history, watchable live.
+
+**Provider**:
+The pluggable AI backend that judges assertions and proposes heals — the AI counterpart of the browser engine abstraction.
+_Avoid_: "model" for the abstraction (a Provider may expose several models)
+
 ## Relationships
 
 - A **Suite** contains **Tests**; a **Test** contains ordered **Steps**
 - The **Classifier** assigns each assert **Step** an **Assert class** (one Haiku call per **Suite** file, cached)
 - The **Evaluator** resolves a mechanical class via a **Resolver** and everything else via Claude over a **Snapshot**
 - A failed **Deterministic verdict** may carry a **Second opinion**; disagreement produces **Needs review**
+- An **Organization** owns **Projects**; a **Project** owns **Test Files**, **Runs**, and **Project Tokens**
+- A **Test File** holds one **Suite**; each edit or approved **Heal Proposal** creates a new **Test File Version**
+- A **Run** executes the **Test File Versions** that were current when it started; its results link back to those exact versions
+- In **Cloud Mode** a heal becomes a **Heal Proposal**; in **Local Mode** it rewrites the file directly
 
 ## Example dialogue
 
@@ -64,3 +111,12 @@ One `.qa.md` file: frontmatter config plus its tests.
 - "parser" was used to mean both the `.qa.md` parser and the run-time assertion
   evaluation — resolved: **Parser** is parse-time only; run-time judgment is the
   **Evaluator** (2026-06-10).
+- "local UI" vs "hosted UI" suggested two web apps — resolved: there is **one UI**,
+  the hosted app; the CLI is the only local interface. What varies is the CLI's
+  **Local Mode** / **Cloud Mode** (2026-06-12).
+  **Reversed (2026-06-16, ADR-0005):** v1 ships the **Companion UI** — a *local* web app
+  launched by `qa-runner ui`. There is no hosted app in v1; the cloud terms above are
+  deferred. The UI is now the primary human interface; the CLI is the CI/CD interface.
+- "the repo holds the test files" was ambiguous about *whose* repo — resolved: in
+  **Cloud Mode** the canonical copy is in our database (see ADR-0004); a customer's
+  git repo is only ever a source for `push` (2026-06-12).

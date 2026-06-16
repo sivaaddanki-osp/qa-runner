@@ -20,7 +20,7 @@
  *   { type: 'step', stepMarkdown }   — emitted on each recorded user action
  *   { type: 'done', content }        — full .qa.md content when session ends
  */
-import { chromium } from '@playwright/test';
+import { chromium } from 'playwright-core';
 import * as readline from 'readline';
 
 interface RecordedAction {
