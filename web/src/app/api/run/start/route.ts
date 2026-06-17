@@ -19,9 +19,20 @@ export async function POST(req: NextRequest) {
   const body = (await req.json()) as StartBody;
   const { filePath, options } = body;
 
+  if (!filePath) {
+    return NextResponse.json({ error: 'Missing filePath' }, { status: 400 });
+  }
+
   const runId = randomBytes(4).toString('hex');
   const outputDir = join(ROOT_DIR, '.qa-output', runId);
-  mkdirSync(outputDir, { recursive: true });
+  try {
+    mkdirSync(outputDir, { recursive: true });
+  } catch (err) {
+    return NextResponse.json(
+      { error: `Could not create output directory: ${String(err)}` },
+      { status: 500 },
+    );
+  }
 
   const reportPath = join('.qa-output', runId, 'qa-report.json');
 
@@ -45,7 +56,7 @@ export async function POST(req: NextRequest) {
   if (options.watch) args.push('--watch');
   if (options.network) args.push('--network', options.network);
   if (options.tag) args.push('--tag', options.tag);
-  if (options.route) args.push('--route', options.route);
+  if (options.group) args.push('--group', options.group);
   if (options.env) args.push('--env', options.env);
 
   const child = spawn(cmd, args, {
@@ -78,10 +89,18 @@ export async function POST(req: NextRequest) {
   child.stdout.on('data', handleData);
   child.stderr.on('data', handleData);
 
+  // Spawn failure (binary missing, CLI path wrong, etc.): surface it on the stream
+  // and mark the run errored instead of leaving the client watching a dead run.
+  child.on('error', (err) => {
+    emitLine(runId, `Failed to launch the qa-runner CLI: ${err.message}`);
+    setRunStatus(runId, 'error');
+    emitLine(runId, '__PROCESS_EXIT__:1');
+  });
+
   child.on('close', (code) => {
     if (lineBuffer) emitLine(runId, lineBuffer);
     setRunStatus(runId, code === 0 ? 'done' : 'error');
-    emitLine(runId, `__PROCESS_EXIT__:${code}`);
+    emitLine(runId, `__PROCESS_EXIT__:${code ?? 1}`);
   });
 
   return NextResponse.json({ runId });

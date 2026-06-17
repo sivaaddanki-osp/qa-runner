@@ -9,6 +9,7 @@ import ScreenshotModal from './ScreenshotModal';
 import FilterTabs from './FilterTabs';
 import AIGeneratorModal from './AIGeneratorModal';
 import { CircleCheckIcon, CircleXIcon } from './icons';
+import { useToast } from './ToastProvider';
 import { screenshotUrl } from '@/lib/screenshot-url';
 import type { SSEEvent, RunOptions, RunReport, TestResult, LogLine } from '@/types/qa-runner';
 import type { HistoryEntry } from '@/app/api/run/history/route';
@@ -99,8 +100,10 @@ function relativeTime(ts: number): string {
 }
 
 export default function RunPage() {
+  const toast = useToast();
   // ── run state ──────────────────────────────────────────────────────────────
   const [runStatus, setRunStatus] = useState<RunStatus>('idle');
+  const [runError, setRunError] = useState<string | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [filePath, setFilePath] = useState('qa.md');
   const [logLines, setLogLines] = useState<LogLine[]>([]);
@@ -117,7 +120,6 @@ export default function RunPage() {
   const [healResponding, setHealResponding] = useState(false);
   const [healAutoSave, setHealAutoSave] = useState(true);
   const [liveScreenshotUrl, setLiveScreenshotUrl] = useState<string | null>(null);
-  const [healSavedToast, setHealSavedToast] = useState<string | null>(null);
 
   // ── delight state ─────────────────────────────────────────────────────────
   const [jokeIdx, setJokeIdx] = useState(() => Math.floor(Math.random() * TESTING_JOKES.length));
@@ -150,6 +152,13 @@ export default function RunPage() {
   const pendingHealRef = useRef<{ originalStep: string; healedStep: string; explanation: string } | null>(null);
   const autoSaveHealRef = useRef(true);
   const currentRunningKeyRef = useRef<string | null>(null);
+  // Whether the run reported a clean completion. A non-zero exit AFTER completion
+  // just means some tests failed (expected); a non-zero exit WITHOUT completion
+  // means the runner crashed and we must surface it.
+  const runCompletedRef = useRef(false);
+  // Whether the run reached any terminal state (complete/error/exit). Lets the SSE
+  // onerror tell an unexpected disconnect apart from the normal end-of-run close.
+  const runSettledRef = useRef(false);
 
   // ── recorder state ─────────────────────────────────────────────────────────
   const [recStatus, setRecStatus] = useState<RecStatus>('idle');
@@ -176,8 +185,10 @@ export default function RunPage() {
   useEffect(() => {
     fetch('/api/run/history').then(r => r.json()).then((d: { history: HistoryEntry[] }) => {
       setHistory(d.history ?? []);
-    }).catch(() => {});
-  }, []);
+    }).catch(() => {
+      toast.warning('Could not load run history', 'Past runs may not be listed.');
+    });
+  }, [toast]);
 
   // Poll recorder screenshots while recording
   useEffect(() => {
@@ -349,10 +360,16 @@ export default function RunPage() {
               originalStep: heal.originalStep,
               healedStep: heal.healedStep,
             }),
-          }).then(() => {
-            setHealSavedToast(heal.healedStep);
-            setTimeout(() => setHealSavedToast(null), 4000);
-          }).catch(() => { /* ignore */ });
+          }).then(async (res) => {
+            if (!res.ok) {
+              const msg = await res.json().then((b: { error?: string }) => b.error).catch(() => null);
+              toast.error('Could not save healed step', msg ?? `HTTP ${res.status}`);
+              return;
+            }
+            toast.success('Healed step saved', heal.healedStep);
+          }).catch((err: unknown) => {
+            toast.error('Could not save healed step', String(err));
+          });
         }
 
         setTests(prev => {
@@ -380,12 +397,28 @@ export default function RunPage() {
       }
 
       case 'run_complete':
+        runCompletedRef.current = true;
+        runSettledRef.current = true;
         setRunStatus('done');
         if (runIdRef.current) void loadReport(runIdRef.current);
         break;
 
       case 'run_error':
+        runSettledRef.current = true;
         setRunStatus('error');
+        setRunError(event.message);
+        toast.error('Run failed', event.message);
+        break;
+
+      case 'run_exit':
+        // 0 = clean finish; non-zero AFTER run_complete just means some tests failed.
+        // A non-zero exit WITHOUT a completion means the runner crashed — surface it.
+        if (event.code !== 0 && !runCompletedRef.current) {
+          runSettledRef.current = true;
+          setRunStatus('error');
+          setRunError(`The runner exited with code ${event.code}. Check the live log for details.`);
+          toast.error('Run did not finish', `Process exited with code ${event.code}. See the live log.`);
+        }
         break;
 
       case 'self_heal_proposed':
@@ -405,6 +438,9 @@ export default function RunPage() {
 
       case 'watch_trigger':
         resetState();
+        setRunError(null);
+        runCompletedRef.current = false;
+        runSettledRef.current = false;
         setLiveScreenshotUrl(null);
         setRunStatus('running');
         break;
@@ -417,7 +453,10 @@ export default function RunPage() {
   async function loadReport(id: string) {
     try {
       const res = await fetch(`/api/run/report?runId=${id}`);
-      if (!res.ok) return;
+      if (!res.ok) {
+        toast.warning('Could not load full results', 'The run finished but its detailed report could not be read.');
+        return;
+      }
       const report = await res.json() as RunReport;
       setTests(prev => {
         const next = new Map(prev);
@@ -430,7 +469,9 @@ export default function RunPage() {
         }
         return next;
       });
-    } catch { /* ignore */ }
+    } catch (err) {
+      toast.warning('Could not load full results', String(err));
+    }
   }
 
   async function saveHistory(id: string, fp: string, report: { totalPassed: number; totalFailed: number; totalSkipped: number; durationMs: number }, testResults: { testName: string; device: string; status: 'pass' | 'fail' | 'skip' }[]) {
@@ -453,17 +494,29 @@ export default function RunPage() {
         body: JSON.stringify(entry),
       });
       setHistory(h => [entry, ...h].slice(0, 50));
-    } catch { /* ignore */ }
+    } catch {
+      // History is a convenience record; a failure here must not interrupt the run.
+      toast.warning('Run history not saved', 'This run will not appear in the history list.');
+    }
   }
 
   async function handleStop() {
     if (!runId) return;
+    runSettledRef.current = true;
     esRef.current?.close();
-    await fetch('/api/run/stop', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ runId }),
-    });
+    try {
+      const res = await fetch('/api/run/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runId }),
+      });
+      if (!res.ok) {
+        const msg = await res.json().then((b: { error?: string }) => b.error).catch(() => null);
+        toast.warning('Stop may not have worked', msg ?? `HTTP ${res.status}`);
+      }
+    } catch (err) {
+      toast.warning('Stop may not have worked', String(err));
+    }
     setRunStatus('idle');
   }
 
@@ -473,22 +526,39 @@ export default function RunPage() {
     // Snapshot the auto-save preference so the test_result handler can use it
     autoSaveHealRef.current = action === 'approve' && healAutoSave;
     try {
-      await fetch('/api/run/interact', {
+      const res = await fetch('/api/run/interact', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ runId, action }),
       });
-    } catch { /* ignore */ }
+      if (!res.ok) {
+        const msg = await res.json().then((b: { error?: string }) => b.error).catch(() => null);
+        toast.error('Could not send your response to the run', msg ?? `HTTP ${res.status}`);
+      }
+    } catch (err) {
+      toast.error('Could not send your response to the run', String(err));
+    }
     setHealProposal(null);
     setHealResponding(false);
   }
 
   async function handleHealApprove(testKey: string, original: string, healed: string) {
-    await fetch('/api/heal', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filePath, originalStep: original, healedStep: healed }),
-    });
+    try {
+      const res = await fetch('/api/heal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filePath, originalStep: original, healedStep: healed }),
+      });
+      if (!res.ok) {
+        const msg = await res.json().then((b: { error?: string }) => b.error).catch(() => null);
+        toast.error('Could not apply the healed step', msg ?? `HTTP ${res.status}`);
+        return;
+      }
+      toast.success('Healed step applied', healed);
+    } catch (err) {
+      toast.error('Could not apply the healed step', String(err));
+      return;
+    }
     setTests(prev => {
       const next = new Map(prev);
       const entry = next.get(testKey);
@@ -508,16 +578,36 @@ export default function RunPage() {
 
   const handleStartWithLog = useCallback(async (fp: string, options: RunOptions) => {
     resetState();
+    setRunError(null);
+    runCompletedRef.current = false;
+    runSettledRef.current = false;
     setFilePath(fp);
     filePathRef.current = fp;
     setRunStatus('running');
     setLastOptions(options);
 
-    const res = await fetch('/api/run/start', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filePath: fp, options }),
-    });
+    let res: Response;
+    try {
+      res = await fetch('/api/run/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filePath: fp, options }),
+      });
+    } catch (err) {
+      setRunStatus('error');
+      setRunError(`Could not reach the server: ${String(err)}`);
+      toast.error('Could not start run', 'The local server is unreachable. Is `qa-runner ui` still running?');
+      return;
+    }
+
+    if (!res.ok) {
+      const msg = await res.json().then((b: { error?: string }) => b.error).catch(() => null);
+      setRunStatus('error');
+      setRunError(msg ?? `Server returned HTTP ${res.status}`);
+      toast.error('Could not start run', msg ?? `HTTP ${res.status}`);
+      return;
+    }
+
     const { runId: id } = await res.json() as { runId: string };
     setRunId(id);
     runIdRef.current = id;
@@ -559,9 +649,16 @@ export default function RunPage() {
 
     es.onerror = () => {
       es.close();
-      setRunStatus(s => s === 'running' ? 'error' : s);
+      // Only an unexpected drop is an error; the stream also closes normally once a
+      // run reaches a terminal state, which runSettledRef lets us ignore.
+      if (!runSettledRef.current) {
+        runSettledRef.current = true;
+        setRunStatus(s => (s === 'running' ? 'error' : s));
+        setRunError('Lost connection to the run. The process may have crashed — check the live log.');
+        toast.error('Run interrupted', 'Lost connection to the running test. Check the live log for details.');
+      }
     };
-  }, [handleEvent, resetState, addLog]);
+  }, [handleEvent, resetState, addLog, toast]);
 
   function handleRetry(fp: string, opts: RunOptions | null) {
     void handleStartWithLog(fp, opts ?? { engine: 'playwright', devices: 'desktop', headless: true, disableCors: true, visual: false, heal: true, watch: false, env: '.env' });
@@ -582,11 +679,24 @@ export default function RunPage() {
     setRecScreenshotUrl(null);
     setRecStatus('recording');
     recBaseUrlRef.current = recUrl;
-    const res = await fetch('/api/recorder/start', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ baseUrl: recUrl, disableCors: recDisableCors }),
-    });
+    let res: Response;
+    try {
+      res = await fetch('/api/recorder/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseUrl: recUrl, disableCors: recDisableCors }),
+      });
+    } catch (err) {
+      setRecStatus('idle');
+      toast.error('Could not start the recorder', String(err));
+      return;
+    }
+    if (!res.ok) {
+      const msg = await res.json().then((b: { error?: string }) => b.error).catch(() => null);
+      setRecStatus('idle');
+      toast.error('Could not start the recorder', msg ?? `HTTP ${res.status}`);
+      return;
+    }
     const { sessionId: id } = await res.json() as { sessionId: string };
     setRecSessionId(id);
     recSessionIdRef.current = id;
@@ -974,9 +1084,14 @@ export default function RunPage() {
           </div>
         )}
         {runStatus === 'error' && (
-          <div className="rounded-xl border border-danger/40 bg-danger-soft p-4 text-sm text-danger flex items-center gap-2.5">
-            <span className="text-base leading-none"><CircleXIcon /></span>
-            Run failed — check that the test file path is correct and the CLI is working
+          <div className="rounded-xl border border-danger/40 bg-danger-soft p-4 text-sm text-danger flex items-start gap-2.5">
+            <span className="text-base leading-none mt-0.5"><CircleXIcon /></span>
+            <div className="min-w-0">
+              <p className="font-semibold">Run failed</p>
+              <p className="mt-0.5 break-words opacity-90">
+                {runError ?? 'Check that the test file path is correct and the CLI is working. See the live log for details.'}
+              </p>
+            </div>
           </div>
         )}
 
@@ -1417,19 +1532,6 @@ export default function RunPage() {
           onClose={() => setShowAIGen(false)}
           onSaveAndRun={(fp) => void handleStartWithLog(fp, lastOptions ?? { engine: 'playwright', devices: 'desktop', headless: true, disableCors: true, visual: false, heal: true, watch: false, env: '.env' })}
         />
-      )}
-
-      {/* Heal auto-saved toast */}
-      {healSavedToast && (
-        <div className="fixed bottom-6 right-6 z-50 animate-slide-up">
-          <div className="bg-success-soft border border-success/40 text-success rounded-xl px-5 py-3 shadow-card flex items-center gap-3">
-            <span className="text-base leading-none"><CircleCheckIcon /></span>
-            <div>
-              <p className="text-sm font-semibold font-serif tracking-tight">Healed step saved</p>
-              <p className="text-xs text-success/80 font-mono mt-0.5 max-w-xs truncate">{healSavedToast}</p>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

@@ -56,6 +56,9 @@ export async function startUi(opts: UiOptions): Promise<void> {
       HOSTNAME: '127.0.0.1',
       QA_RUNNER_PROJECT_DIR: projectDir,
       QA_RUNNER_CLI: join(packageRoot, 'dist', 'cli.js'),
+      // Where the compiled bridge scripts (dist/bridges/*.js) live, so the recorder
+      // and preview API routes can spawn them from the package rather than the project.
+      QA_RUNNER_PACKAGE_DIR: packageRoot,
     },
     stdio: 'inherit',
   });

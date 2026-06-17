@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { CircleCheckIcon } from './icons';
+import { useToast } from './ToastProvider';
 import type { SSEEvent } from '@/types/qa-runner';
 
 type RecorderStatus = 'idle' | 'starting' | 'recording' | 'done';
@@ -46,6 +47,7 @@ const SPECIAL_KEYS: Record<string, string> = {
 };
 
 export default function RecorderPage() {
+  const toast = useToast();
   const [baseUrl, setBaseUrl] = useState('http://localhost:3001');
   const [disableCors, setDisableCors] = useState(true);
   const [urlInput, setUrlInput] = useState('http://localhost:3001');
@@ -132,11 +134,24 @@ export default function RecorderPage() {
     setUrlInput(baseUrl);
     baseUrlRef.current = baseUrl;
 
-    const res = await fetch('/api/recorder/start', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ baseUrl, disableCors }),
-    });
+    let res: Response;
+    try {
+      res = await fetch('/api/recorder/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ baseUrl, disableCors }),
+      });
+    } catch (err) {
+      setStatus('idle');
+      toast.error('Could not start the recorder', String(err));
+      return;
+    }
+    if (!res.ok) {
+      const msg = await res.json().then((b: { error?: string }) => b.error).catch(() => null);
+      setStatus('idle');
+      toast.error('Could not start the recorder', msg ?? `HTTP ${res.status}`);
+      return;
+    }
     const { sessionId: id } = (await res.json()) as { sessionId: string };
     setSessionId(id);
     sessionIdRef.current = id;

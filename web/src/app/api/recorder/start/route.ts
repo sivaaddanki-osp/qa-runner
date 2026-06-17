@@ -3,7 +3,6 @@ export const runtime = 'nodejs';
 import { NextRequest, NextResponse } from 'next/server';
 import { spawn } from 'child_process';
 import { randomBytes } from 'crypto';
-import { join } from 'path';
 import {
   registerRecorder,
   handleRecorderData,
@@ -11,6 +10,7 @@ import {
   emitRecorderLine,
 } from '@/lib/recorder-registry';
 import { ROOT_DIR } from '@/lib/file-utils';
+import { bridgeInvocation } from '@/lib/bridge-command';
 
 export async function POST(req: NextRequest) {
   const { baseUrl, disableCors } = (await req.json()) as {
@@ -20,12 +20,12 @@ export async function POST(req: NextRequest) {
   if (!baseUrl) return NextResponse.json({ error: 'Missing baseUrl' }, { status: 400 });
 
   const sessionId = randomBytes(4).toString('hex');
-  const bridgePath = join(ROOT_DIR, 'web', 'scripts', 'recorder-bridge.ts');
 
-  const args = ['tsx', bridgePath, baseUrl];
+  const { cmd, args: bridgeArgs } = bridgeInvocation('recorder');
+  const args = [...bridgeArgs, baseUrl];
   if (disableCors) args.push('--disable-cors');
 
-  const child = spawn('npx', args, {
+  const child = spawn(cmd, args, {
     cwd: ROOT_DIR,
     env: process.env,
     shell: true,
@@ -53,6 +53,12 @@ export async function POST(req: NextRequest) {
 
   child.stderr.on('data', (data: Buffer) => {
     process.stderr.write(`[recorder-bridge stderr] ${data.toString()}`);
+  });
+
+  child.on('error', (err) => {
+    emitRecorderLine(sessionId, `Failed to start recorder: ${err.message}`);
+    setRecorderStatus(sessionId, 'done');
+    emitRecorderLine(sessionId, '__RECORDER_EXIT__');
   });
 
   child.on('close', () => {

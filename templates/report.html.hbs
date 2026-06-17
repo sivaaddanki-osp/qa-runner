@@ -78,7 +78,7 @@
     /* Section headers */
     .section { margin-bottom: 2.5rem; }
     .section-title { font-size: 1.1rem; font-weight: 600; color: var(--fg); margin-bottom: 1rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }
-    .route-label { display: inline-block; font-size: 0.7rem; background: var(--border); color: var(--fg-muted); padding: 0.15rem 0.5rem; border-radius: 4px; margin-right: 0.5rem; font-family: monospace; }
+    .group-label { display: inline-block; font-size: 0.7rem; background: var(--border); color: var(--fg-muted); padding: 0.15rem 0.5rem; border-radius: 4px; margin-right: 0.5rem; font-family: monospace; }
 
     /* Test result cards */
     .test-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 1rem; overflow: hidden; }
@@ -213,10 +213,10 @@
     {{#if hasRegressions}}<div class="nav-item" onclick="showSection('regressions', this)">Regression Diffs</div>{{/if}}
     {{#if hasA11y}}<div class="nav-item" onclick="showSection('a11y', this)">Accessibility</div>{{/if}}
     <div class="nav-item" onclick="showSection('matrix', this)">Device Matrix</div>
-    <div class="nav-section" style="margin-top:1rem">Routes</div>
+    <div class="nav-section" style="margin-top:1rem">Groups</div>
     {{#each suiteResults}}
-    <div class="nav-item" onclick="showSection('route-{{routeId}}', this)">
-      {{route}}
+    <div class="nav-item" onclick="showSection('group-{{groupId}}', this)">
+      {{group}}
       <span class="nav-badge {{#if allPassed}}badge-pass{{else}}badge-fail{{/if}}">
         {{passed}}/{{total}}
       </span>
@@ -346,11 +346,11 @@
     </table>
   </section>
 
-  <!-- Per-route test results -->
+  <!-- Per-group test results -->
   {{#each suiteResults}}
-  <section id="section-route-{{routeId}}" class="section" style="display:none">
+  <section id="section-group-{{groupId}}" class="section" style="display:none">
     <div class="section-title">
-      <span class="route-label">{{route}}</span>
+      <span class="group-label">{{group}}</span>
       {{name}}
       <span style="float:right;font-size:0.8rem;color:var(--fg-muted)">{{passed}}/{{total}} passed · {{duration}}s</span>
     </div>

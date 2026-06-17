@@ -214,7 +214,7 @@ function parseAuthConfig(value: unknown): AuthConfig | undefined {
   return auth;
 }
 
-export function parseMarkdownFile(filePath: string, route: string): TestSuite {
+export function parseMarkdownFile(filePath: string, group: string): TestSuite {
   const raw = readFileSync(filePath, 'utf-8').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const { data, content } = matter(raw);
 
@@ -307,10 +307,10 @@ export function parseMarkdownFile(filePath: string, route: string): TestSuite {
         sla: meta.sla,
         network,
         steps,
-        route,
+        group,
       });
     }
   }
 
-  return { name: config.suite, route, filePath, config, tests };
+  return { name: config.suite, group, filePath, config, tests };
 }

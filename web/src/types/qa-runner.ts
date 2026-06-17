@@ -64,12 +64,12 @@ export interface TestCase {
   sla?: string;
   network?: NetworkProfile;
   steps: TestStep[];
-  route?: string;
+  group?: string;
 }
 
 export interface TestSuite {
   name: string;
-  route: string;
+  group: string;
   filePath: string;
   config: SuiteConfig;
   tests: TestCase[];
@@ -242,6 +242,7 @@ export type SSEEvent =
     }
   | { type: 'test_start'; runId: string; testName: string; device: string }
   | { type: 'run_error'; runId: string; message: string }
+  | { type: 'run_exit'; runId: string; code: number }
   | { type: 'watch_trigger'; runId: string; changedFile: string }
   | { type: 'keepalive' }
   | { type: 'recorder_step'; sessionId: string; stepMarkdown: string }
@@ -275,6 +276,6 @@ export interface RunOptions {
   watch: boolean;
   network?: NetworkProfile;
   tag?: string;
-  route?: string;
+  group?: string;
   env?: string;
 }

@@ -68,12 +68,12 @@ export interface TestCase {
   sla?: string;
   network?: NetworkProfile;
   steps: TestStep[];
-  route?: string;
+  group?: string;
 }
 
 export interface TestSuite {
   name: string;
-  route: string;
+  group: string;
   filePath: string;
   config: SuiteConfig;
   tests: TestCase[];
@@ -278,7 +278,7 @@ export interface CLIOptions {
   network?: NetworkProfile;
   generate?: string;
   env?: string;
-  route?: string;
+  group?: string;
   tag?: string;
   abUrl?: string;
   headless: boolean;

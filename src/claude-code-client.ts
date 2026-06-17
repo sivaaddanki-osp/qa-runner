@@ -23,8 +23,14 @@ function resolveClaudeCmd(): string {
 
 /**
  * Calls the `claude` CLI (Claude Code) in non-interactive mode.
- * Uses --dangerously-skip-permissions so Claude auto-approves reading
- * the temp files we create (prompt text + screenshot PNG).
+ *
+ * Runs with `--tools ""` (no tools available) instead of
+ * `--dangerously-skip-permissions`. qa-runner only needs a single
+ * text/vision completion that returns JSON — it never needs the local agent to
+ * run commands or touch files. With zero tools, the agent physically cannot take
+ * any action (Bash, Write, Edit, …) even if untrusted page content tried to
+ * coerce it, so there is no permission prompt to bypass. The screenshot is still
+ * read: an `@path` mention is expanded by the CLI itself, not via a gated tool.
  */
 function callClaudeSync(prompt: string, imageBase64?: string): string {
   const id = randomBytes(8).toString('hex');
@@ -47,7 +53,7 @@ function callClaudeSync(prompt: string, imageBase64?: string): string {
     // so larger prompts get answered conversationally ("I see you've shared a file…")
     // instead of executed — which breaks our JSON-only contract. Stdin is delivered as
     // the actual prompt, and avoids OS command-line length limits for large snapshots.
-    const result = spawnSync(claudeCmd, ['--dangerously-skip-permissions', '-p'], {
+    const result = spawnSync(claudeCmd, ['--tools', '', '-p'], {
       input: promptContent,
       encoding: 'utf-8',
       maxBuffer: 10 * 1024 * 1024,

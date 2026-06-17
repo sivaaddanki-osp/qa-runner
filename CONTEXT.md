@@ -45,6 +45,16 @@ One bullet line of a test (`Navigate`, `Click`, `Assert`, …) parsed into a typ
 **Suite**:
 One `.qa.md` file: frontmatter config plus its tests.
 
+**Test folder**:
+An optional `.qa/` directory that groups Suites; a project may contain many, each co-located with the code it exercises.
+
+**Test discovery**:
+The rule for what counts as a test — every `*.qa.md` file in the project tree, in any `.qa/` folder or loose, excluding vendor/build/output dirs and `_`-prefixed folders.
+
+**Group**:
+A Suite's organizational label, derived from its folder location relative to the project root; used to run or report a subset.
+_Avoid_: route (which wrongly implies the URL under test)
+
 **Organization**:
 _Deferred (post-v1 — see [ADR-0005](docs/adr/0005-local-companion-ui-defer-saas.md))._
 The tenancy unit of the cloud product; owns Projects and members. Every user gets a personal Organization at signup.
@@ -120,3 +130,6 @@ _Avoid_: "model" for the abstraction (a Provider may expose several models)
 - "the repo holds the test files" was ambiguous about *whose* repo — resolved: in
   **Cloud Mode** the canonical copy is in our database (see ADR-0004); a customer's
   git repo is only ever a source for `push` (2026-06-12).
+- "route" was used for both a Suite's folder-derived label and the URL a test visits —
+  resolved: the folder label is **Group**; the URL under test comes only from `base_url`
+  + `Navigate` steps and is never inferred from disk layout (2026-06-16, ADR-0006).

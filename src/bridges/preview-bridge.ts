@@ -31,7 +31,7 @@ interface EvalElementResult {
 }
 
 function emit(obj: Record<string, unknown>): void {
-  process.stdout.write(JSON.stringify(obj) + '\n');
+  process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
 
 async function main(): Promise<void> {
@@ -48,20 +48,6 @@ async function main(): Promise<void> {
 
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
-  rl.on('line', (line: string) => {
-    const trimmed = line.trim();
-    if (!trimmed) return;
-
-    let cmd: Command;
-    try {
-      cmd = JSON.parse(trimmed) as Command;
-    } catch {
-      return;
-    }
-
-    void handleCommand(cmd);
-  });
-
   async function handleCommand(cmd: Command): Promise<void> {
     try {
       if (cmd.type === 'navigate') {
@@ -71,27 +57,26 @@ async function main(): Promise<void> {
         }
         await page.goto(cmd.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
         emit({ id: cmd.id, ok: true });
-
       } else if (cmd.type === 'screenshot') {
         const buf = await page.screenshot({ type: 'png' });
         emit({ id: cmd.id, base64: buf.toString('base64') });
-
       } else if (cmd.type === 'inspect') {
         const x = cmd.x ?? 0;
         const y = cmd.y ?? 0;
 
-        const elementInfo = await page.evaluate<EvalElementResult | null, { px: number; py: number }>(
+        const elementInfo = await page.evaluate<
+          EvalElementResult | null,
+          { px: number; py: number }
+        >(
           ({ px, py }) => {
             const el = document.elementFromPoint(px, py);
             if (!el || !(el instanceof Element)) return null;
             const rect = el.getBoundingClientRect();
             const dataTestId = el.getAttribute('data-testid');
             const elId = (el as HTMLElement).id || null;
-            const selector = dataTestId
-              ? `[data-testid="${dataTestId}"]`
-              : elId
-              ? `#${elId}`
-              : el.tagName.toLowerCase();
+            let selector = el.tagName.toLowerCase();
+            if (dataTestId) selector = `[data-testid="${dataTestId}"]`;
+            else if (elId) selector = `#${elId}`;
             return {
               tag: el.tagName.toLowerCase(),
               id: elId,
@@ -103,7 +88,7 @@ async function main(): Promise<void> {
               rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
             };
           },
-          { px: x, py: y }
+          { px: x, py: y },
         );
 
         if (elementInfo) {
@@ -127,7 +112,7 @@ async function main(): Promise<void> {
               });
               document.body.appendChild(div);
             },
-            { rect: elementInfo.rect }
+            { rect: elementInfo.rect },
           );
         }
 
@@ -140,15 +125,12 @@ async function main(): Promise<void> {
         }
 
         emit({ id: cmd.id, base64: buf.toString('base64'), element: elementInfo });
-
       } else if (cmd.type === 'click') {
         await page.mouse.click(cmd.x ?? 0, cmd.y ?? 0);
         emit({ id: cmd.id, ok: true });
-
       } else if (cmd.type === 'scroll') {
         await page.mouse.wheel(cmd.dx ?? 0, cmd.dy ?? 0);
         emit({ id: cmd.id, ok: true });
-
       } else {
         emit({ id: cmd.id, error: `Unknown command type: ${cmd.type}` });
       }
@@ -157,19 +139,35 @@ async function main(): Promise<void> {
     }
   }
 
+  rl.on('line', (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+
+    let cmd: Command;
+    try {
+      cmd = JSON.parse(trimmed) as Command;
+    } catch {
+      return;
+    }
+
+    void handleCommand(cmd);
+  });
+
   await new Promise<void>((resolve) => {
-    rl.on('close', async () => {
-      try {
-        await browser.close();
-      } catch {
-        // ignore
-      }
-      resolve();
+    rl.on('close', () => {
+      void (async () => {
+        try {
+          await browser.close();
+        } catch {
+          // ignore
+        }
+        resolve();
+      })();
     });
   });
 }
 
 main().catch((err: unknown) => {
-  process.stderr.write(String(err) + '\n');
+  process.stderr.write(`${String(err)}\n`);
   process.exit(1);
 });

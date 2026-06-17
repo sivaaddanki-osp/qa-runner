@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
+import { relative, resolve } from 'path';
 import { run } from './runner.js';
+import { discoverQaFiles } from './parser/folder-resolver.js';
 import { generateTestsFromUrl } from './features/generator.js';
 import { recordSession } from './features/recorder.js';
 import { startWatchMode } from './features/watch-mode.js';
 import { isChromiumInstalled, installChromium } from './browser-install.js';
 import { startUi } from './ui-command.js';
+import { startMcpServer } from './mcp/server.js';
 import type { CLIOptions, Engine, NetworkProfile, ReportFormat } from './types.js';
 
 function isEngine(value: string): value is Engine {
@@ -40,7 +43,7 @@ interface RunOpts {
   baseline: unknown;
   network: unknown;
   notify: unknown;
-  route: unknown;
+  group: unknown;
   tag: unknown;
   abUrl: unknown;
   env: unknown;
@@ -59,7 +62,7 @@ program
 
 program
   .command('run [input]', { isDefault: true })
-  .description('Run QA tests from a .qa.md file or .qa/ folder')
+  .description('Run QA tests. With no input, runs every .qa.md file in the project')
   .option('--engine <engine>', 'Browser engine: playwright | chrome', 'playwright')
   .option('--devices <profile>', 'Device group: desktop | mobile | tablet | all', 'desktop')
   .option('--device <name>', 'Specific device name (e.g. "iPhone 14 Pro")')
@@ -71,7 +74,7 @@ program
   .option('--baseline <dir>', 'Baseline screenshots directory for regression diff')
   .option('--network <profile>', 'Network condition: fast | slow-3g | offline')
   .option('--notify <target>', 'Send notification: slack | teams')
-  .option('--route <pattern>', 'Filter by route (e.g. /checkout)')
+  .option('--group <pattern>', 'Run only tests in a group/folder (e.g. src/checkout)')
   .option('--tag <tag>', 'Filter by tag (e.g. smoke)')
   .option('--ab-url <url>', 'Second URL for A/B comparison')
   .option('--env <path>', 'Path to .env file')
@@ -109,13 +112,13 @@ program
       baseline: optStr(opts.baseline),
       network: rawNetwork && isNetworkProfile(rawNetwork) ? rawNetwork : undefined,
       notify: optStr(opts.notify),
-      route: optStr(opts.route),
+      group: optStr(opts.group),
       tag: optStr(opts.tag),
       abUrl: optStr(opts.abUrl),
       env: optStr(opts.env),
     };
 
-    const inputPath = input ?? '.qa';
+    const inputPath = input ?? '.';
 
     if (options.watch) {
       startWatchMode(inputPath, async () => {
@@ -172,6 +175,33 @@ program
       port: Number.isNaN(rawPort) ? 4100 : rawPort,
       open: opts.open !== false,
     });
+  });
+
+interface ListOpts {
+  json: unknown;
+}
+
+program
+  .command('list [input]')
+  .description('List discovered .qa.md test files (default: the whole project)')
+  .option('--json', 'Output JSON: { "files": [...relative paths] }', false)
+  .action((input: string | undefined, opts: ListOpts) => {
+    const root = resolve(input ?? '.');
+    const files = discoverQaFiles(root).map((f) => relative(process.cwd(), f).replace(/\\/g, '/'));
+    if (opts.json === true) {
+      process.stdout.write(`${JSON.stringify({ files })}\n`);
+    } else if (files.length === 0) {
+      process.stdout.write('No .qa.md test files found.\n');
+    } else {
+      process.stdout.write(`${files.join('\n')}\n`);
+    }
+  });
+
+program
+  .command('mcp')
+  .description('Start the MCP server (stdio) so an agent can learn and drive qa-runner')
+  .action(async () => {
+    await startMcpServer();
   });
 
 program

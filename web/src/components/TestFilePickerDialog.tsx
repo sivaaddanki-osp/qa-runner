@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { useToast } from './ToastProvider';
 
 // ── lightweight .qa.md parser (frontend-only) ─────────────────────────────────
 
@@ -162,6 +163,7 @@ interface Props {
 }
 
 export default function TestFilePickerDialog({ files, currentFile, onSelect, onClose }: Props) {
+  const toast = useToast();
   const [selected, setSelected] = useState(currentFile);
   const [suite, setSuite] = useState<ParsedSuite | null>(null);
   const [loading, setLoading] = useState(false);
@@ -179,9 +181,11 @@ export default function TestFilePickerDialog({ files, currentFile, onSelect, onC
           setExpandedTests(new Set(parsed.tests.map((_, idx) => idx)));
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        toast.error('Could not load file', `Failed to read ${path}.`);
+      })
       .finally(() => setLoading(false));
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     if (selected) loadFile(selected);

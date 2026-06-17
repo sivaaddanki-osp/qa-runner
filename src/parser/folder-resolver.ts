@@ -1,5 +1,5 @@
 import { readdirSync, statSync, existsSync, readFileSync } from 'fs';
-import { join, relative, basename } from 'path';
+import { join, relative, basename, dirname } from 'path';
 import yaml from 'js-yaml';
 import { parseMarkdownFile } from './md-parser.js';
 import type { TestSuite, GlobalConfig, AuthConfig, NetworkProfile } from '../types.js';
@@ -48,27 +48,83 @@ function parseGlobalConfig(raw: unknown): GlobalConfig {
   return config;
 }
 
-function collectQaFiles(dir: string): string[] {
-  const files: string[] = [];
-  for (const entry of readdirSync(dir)) {
-    if (entry.startsWith('_')) {
-      // skip _shared and other underscore-prefixed folders
-    } else {
-      const full = join(dir, entry);
-      const stat = statSync(full);
-      if (stat.isDirectory()) {
-        files.push(...collectQaFiles(full));
-      } else if (entry.endsWith('.qa.md')) {
-        files.push(full);
-      }
-    }
-  }
-  return files;
+// Non-dot directories never worth walking during discovery. Dot-directories are
+// handled separately so `.qa/` (the test-folder convention) is the one we keep.
+const DISCOVERY_HEAVY_DIRS = new Set([
+  'node_modules',
+  'dist',
+  'web-dist',
+  'build',
+  'coverage',
+  'out',
+]);
+
+// True for entries discovery must skip: `_`-prefixed (shared-steps convention),
+// any dot-directory except `.qa` itself (so `.git`, `.next`, `.qa-output`,
+// `.qa-cache`, `.vscode`, … are skipped but `.qa/` is walked), and heavy dirs.
+// Excluding node_modules matters: the published package ships its own
+// tests/fixtures/*.qa.md that would otherwise be discovered in a consumer's install.
+function isIgnoredEntry(entry: string): boolean {
+  if (entry.startsWith('_')) return true;
+  if (entry.startsWith('.') && entry !== '.qa') return true;
+  return DISCOVERY_HEAVY_DIRS.has(entry);
 }
 
+// The one canonical test-discovery walk (ADR-0006): every `*.qa.md` file under
+// `root`, in any `.qa/` folder or loose, minus ignored entries. Returns absolute
+// paths, sorted for stable ordering. The CLI is the single source of this truth;
+// the companion UI calls `qa-runner list` rather than re-implementing the walk.
+export function discoverQaFiles(root: string): string[] {
+  const files: string[] = [];
+  const walk = (dir: string): void => {
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      entries = [];
+    }
+    for (const entry of entries) {
+      if (!isIgnoredEntry(entry)) {
+        const full = join(dir, entry);
+        let isDir = false;
+        let ok = true;
+        try {
+          isDir = statSync(full).isDirectory();
+        } catch {
+          ok = false;
+        }
+        if (ok) {
+          if (isDir) {
+            walk(full);
+          } else if (entry.endsWith('.qa.md')) {
+            files.push(full);
+          }
+        }
+      }
+    }
+  };
+  walk(root);
+  return files.sort();
+}
+
+// A Suite's Group: its folder relative to the scan root, with any `.qa` segment
+// removed. Co-located tests take the code's path (`src/checkout/.qa/x.qa.md` →
+// `src/checkout`); a root `.qa/feature/` keeps the feature (`.qa/checkout/x.qa.md`
+// → `checkout`); flat or stray files at the root get `''`. Never a URL.
+export function groupForFile(scanRoot: string, filePath: string): string {
+  const relDir = relative(scanRoot, dirname(filePath));
+  return relDir
+    .split(/[\\/]/)
+    .filter((segment) => segment !== '' && segment !== '.qa')
+    .join('/');
+}
+
+// Loads suite-wide defaults. Looks for `config.yml` directly under `dir` and, for a
+// project-root scan, under `dir/.qa/` so a root `.qa/config.yml` is honoured.
 export function loadGlobalConfig(qaDir: string): GlobalConfig {
-  const configPath = join(qaDir, 'config.yml');
-  if (!existsSync(configPath)) return {};
+  const candidates = [join(qaDir, 'config.yml'), join(qaDir, '.qa', 'config.yml')];
+  const configPath = candidates.find((p) => existsSync(p));
+  if (!configPath) return {};
   try {
     const parsed = yaml.load(readFileSync(configPath, 'utf-8'));
     return parseGlobalConfig(parsed);
@@ -79,33 +135,30 @@ export function loadGlobalConfig(qaDir: string): GlobalConfig {
 
 export function resolveInput(
   input: string,
-  routeFilter?: string,
+  groupFilter?: string,
   tagFilter?: string,
 ): { suites: TestSuite[]; globalConfig: GlobalConfig } {
   const stat = statSync(input);
   let globalConfig: GlobalConfig = {};
-  let suites: TestSuite[];
+  let files: string[];
+  let scanRoot: string;
 
   if (stat.isFile()) {
-    const route = basename(input, '.qa.md');
-    suites = [parseMarkdownFile(input, route)];
+    scanRoot = dirname(input);
+    files = [input];
   } else {
+    scanRoot = input;
     globalConfig = loadGlobalConfig(input);
-    const files = collectQaFiles(input);
-    suites = files.map((filePath) => {
-      const rel = relative(input, filePath);
-      const parts = rel.split(/[\\/]/);
-      const route =
-        parts.length > 1
-          ? (parts[0] ?? basename(filePath, '.qa.md'))
-          : basename(filePath, '.qa.md');
-      return parseMarkdownFile(filePath, route);
-    });
+    files = discoverQaFiles(input);
   }
 
-  const filtered = routeFilter
+  const suites = files.map((filePath) =>
+    parseMarkdownFile(filePath, groupForFile(scanRoot, filePath)),
+  );
+
+  const filtered = groupFilter
     ? suites.filter((s) =>
-        s.route.toLowerCase().includes(routeFilter.replace(/^\//, '').toLowerCase()),
+        s.group.toLowerCase().includes(groupFilter.replace(/^\//, '').toLowerCase()),
       )
     : suites;
 

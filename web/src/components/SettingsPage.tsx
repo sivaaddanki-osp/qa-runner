@@ -2,19 +2,31 @@
 
 import { useState } from 'react';
 import { CircleCheckIcon } from './icons';
+import { useToast } from './ToastProvider';
 
 export default function SettingsPage() {
+  const toast = useToast();
   const [apiKey, setApiKey] = useState('');
   const [saved, setSaved] = useState(false);
 
   async function handleSave() {
-    await fetch('/api/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ANTHROPIC_API_KEY: apiKey }),
-    });
-    setSaved(true);
-    setTimeout(() => setSaved(false), 3000);
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ANTHROPIC_API_KEY: apiKey }),
+      });
+      if (!res.ok) {
+        const msg = await res.json().then((b: { error?: string }) => b.error).catch(() => null);
+        toast.error('Could not save settings', msg ?? `HTTP ${res.status}`);
+        return;
+      }
+      setSaved(true);
+      setTimeout(() => setSaved(false), 3000);
+      toast.success('Settings saved', 'Your API key was saved to ~/.qa-runner/config.json.');
+    } catch (err) {
+      toast.error('Could not save settings', String(err));
+    }
   }
 
   return (

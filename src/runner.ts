@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, existsSync } from 'fs';
-import { join } from 'path';
+import { join, relative, resolve } from 'path';
 import { randomUUID } from 'crypto';
 import { PlaywrightEngine } from './engine/playwright-engine.js';
 import { ChromeEngine } from './engine/chrome-engine.js';
@@ -51,11 +51,46 @@ function loadEnvFile(envPath: string): void {
   }
 }
 
+// Prints actionable guidance when a run discovers no tests, instead of crashing or
+// silently producing an empty report.
+function reportNoTests(input: string, options: CLIOptions, missing: boolean): void {
+  const where = relative(process.cwd(), resolve(input)) || '.';
+  if (!missing && (options.group || options.tag)) {
+    const parts: string[] = [];
+    if (options.group) parts.push(`--group ${options.group}`);
+    if (options.tag) parts.push(`--tag ${options.tag}`);
+    process.stdout.write(`\n  No tests matched ${parts.join(' ')} under "${where}".\n`);
+    return;
+  }
+  process.stdout.write(
+    `\n  No .qa.md test files found${missing ? ` ("${where}" does not exist)` : ` under "${where}"`}.\n`,
+  );
+  process.stdout.write(
+    '  qa-runner runs every .qa.md file in your project — in a .qa/ folder (you can have\n' +
+      '  many, next to the code they test) or loose. Create one to get started, e.g.:\n' +
+      '    qa-runner generate <url> --output .qa/home.qa.md\n',
+  );
+}
+
 export async function run(input: string, options: CLIOptions): Promise<number> {
   if (options.env) loadEnvFile(options.env);
   // BYOK fallback: use the machine-level key from ~/.qa-runner/config.json when
   // no key came from the shell or an --env file.
   loadApiKeyIntoEnv();
+
+  // Discover tests before any heavy setup (browser download) so a missing or empty
+  // input fails fast with guidance rather than a stack trace or an empty report.
+  if (!existsSync(input)) {
+    reportNoTests(input, options, true);
+    return 1;
+  }
+  const { suites } = resolveInput(input, options.group, options.tag);
+  const totalTests = suites.reduce((n, s) => n + s.tests.length, 0);
+  if (totalTests === 0) {
+    reportNoTests(input, options, false);
+    return 1;
+  }
+
   // The Playwright engine needs a Chromium build; fetch it on first use (the
   // Chrome engine drives a separately-managed browser and needs nothing here).
   if (options.engine === 'playwright') await ensureChromium();
@@ -65,10 +100,7 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
   const screenshotDir = join(outputDir, 'screenshots');
   mkdirSync(screenshotDir, { recursive: true });
 
-  const { suites } = resolveInput(input, options.route, options.tag);
-  process.stdout.write(
-    `  Found ${suites.length} suite(s), ${suites.reduce((n, s) => n + s.tests.length, 0)} test(s)\n`,
-  );
+  process.stdout.write(`  Found ${suites.length} suite(s), ${totalTests} test(s)\n`);
   const devices = resolveDevices(options.devices, options.device);
   const stats = new RunStatsCollector(runId);
 

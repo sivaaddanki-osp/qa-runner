@@ -5,6 +5,7 @@ import NavRail from '@/components/NavRail';
 import MobileTopBar from '@/components/MobileTopBar';
 import { ThemeProvider, THEME_INIT_SCRIPT } from '@/components/ThemeProvider';
 import { SidebarProvider, RAIL_INIT_SCRIPT } from '@/components/SidebarProvider';
+import { ToastProvider } from '@/components/ToastProvider';
 
 // Trust-first stack: Public Sans (institutional UI face), Source Serif 4
 // (quietly authoritative display), IBM Plex Mono (sturdy data literals).
@@ -45,13 +46,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="h-dvh overflow-hidden flex bg-app text-fg font-sans">
         <ThemeProvider>
-          <SidebarProvider>
-            <NavRail />
-            <div className="flex-1 min-w-0 flex flex-col h-dvh">
-              <MobileTopBar />
-              <main className="flex-1 min-h-0 min-w-0 flex flex-col">{children}</main>
-            </div>
-          </SidebarProvider>
+          <ToastProvider>
+            <SidebarProvider>
+              <NavRail />
+              <div className="flex-1 min-w-0 flex flex-col h-dvh">
+                <MobileTopBar />
+                <main className="flex-1 min-h-0 min-w-0 flex flex-col">{children}</main>
+              </div>
+            </SidebarProvider>
+          </ToastProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -50,7 +50,7 @@ if (!baseUrl) {
 }
 
 function emit(obj: unknown): void {
-  process.stdout.write(JSON.stringify(obj) + '\n');
+  process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
 
 async function main(): Promise<void> {
@@ -157,18 +157,6 @@ ${steps}
   // Handle stdin commands
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
-  rl.on('line', (line: string) => {
-    const trimmed = line.trim();
-    if (!trimmed) return;
-    let cmd: Command;
-    try {
-      cmd = JSON.parse(trimmed) as Command;
-    } catch {
-      return;
-    }
-    void handleCommand(cmd);
-  });
-
   async function handleCommand(cmd: Command): Promise<void> {
     try {
       if (cmd.type === 'screenshot') {
@@ -213,22 +201,36 @@ ${steps}
     }
   }
 
-  // Emit done when stdin closes (parent ended the session without a stop command)
-  rl.on('close', async () => {
-    if (!doneEmitted) {
-      doneEmitted = true;
-      emit({ type: 'done', content: buildDoneContent() });
-    }
+  rl.on('line', (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let cmd: Command;
     try {
-      await browser.close();
+      cmd = JSON.parse(trimmed) as Command;
     } catch {
-      // ignore
+      return;
     }
-    process.exit(0);
+    void handleCommand(cmd);
+  });
+
+  // Emit done when stdin closes (parent ended the session without a stop command)
+  rl.on('close', () => {
+    void (async () => {
+      if (!doneEmitted) {
+        doneEmitted = true;
+        emit({ type: 'done', content: buildDoneContent() });
+      }
+      try {
+        await browser.close();
+      } catch {
+        // ignore
+      }
+      process.exit(0);
+    })();
   });
 }
 
 main().catch((err: unknown) => {
-  process.stderr.write(String(err) + '\n');
+  process.stderr.write(`${String(err)}\n`);
   process.exit(1);
 });

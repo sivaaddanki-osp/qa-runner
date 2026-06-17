@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync, readdirSync, statSync, existsSync, mkdirSync } from 'fs';
-import { join, resolve, relative, dirname } from 'path';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
+import { resolve, dirname } from 'path';
 
 // The project the UI operates on. `qa-runner ui` sets QA_RUNNER_PROJECT_DIR to the
 // user's working directory (where their .qa.md files and .qa-output/ live). In local
@@ -14,36 +14,6 @@ export function safePath(inputPath: string): string {
     throw new Error(`Path outside repo root: ${inputPath}`);
   }
   return resolved;
-}
-
-/** Recursively find all .qa.md files under dir */
-export function findQaFiles(dir: string = ROOT_DIR): string[] {
-  const results: string[] = [];
-  function walk(current: string) {
-    let entries: string[];
-    try {
-      entries = readdirSync(current);
-    } catch {
-      return;
-    }
-    for (const entry of entries) {
-      if (entry.startsWith('.') || entry === 'node_modules') continue;
-      const full = join(current, entry);
-      let stat;
-      try {
-        stat = statSync(full);
-      } catch {
-        continue;
-      }
-      if (stat.isDirectory()) {
-        walk(full);
-      } else if (entry.endsWith('.qa.md')) {
-        results.push(relative(ROOT_DIR, full).replace(/\\/g, '/'));
-      }
-    }
-  }
-  walk(dir);
-  return results;
 }
 
 export function readFile(relPath: string): string {

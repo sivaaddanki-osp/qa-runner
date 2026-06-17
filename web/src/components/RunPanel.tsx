@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { RunOptions } from '@/types/qa-runner';
 import TestFilePickerDialog, { fileBasename } from './TestFilePickerDialog';
+import { useToast } from './ToastProvider';
 
 interface Props {
   onStart: (filePath: string, options: RunOptions) => void;
@@ -34,6 +35,7 @@ export default function RunPanel({
   collapsed = false,
   onCollapse,
 }: Props) {
+  const toast = useToast();
   const [files, setFiles] = useState<string[]>([]);
   const [filePath, setFilePath] = useState('qa.md');
   const [options, setOptions] = useState<RunOptions>(DEFAULT_OPTIONS);
@@ -46,9 +48,15 @@ export default function RunPanel({
         setFiles(d.files ?? []);
         if (d.files?.length > 0 && !d.files.includes(filePath)) {
           setFilePath(d.files[0]);
+        } else if (!d.files || d.files.length === 0) {
+          toast.info('No test files found', 'No .qa.md files in this folder. Create or record one to get started.');
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        toast.error('Could not load test files', 'The local server could not list .qa.md files in this folder.');
+      });
+    // Run once on mount; toast identity is stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const running = status === 'running';

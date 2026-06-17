@@ -35,6 +35,7 @@ That's the entire test. No selectors. No code.
 - [Getting started on a fresh machine (end-to-end)](#getting-started-on-a-fresh-machine-end-to-end)
 - [Writing tests — the `.qa.md` format](#writing-tests--the-qamd-format)
 - [CLI reference](#cli-reference)
+- [Using qa-runner with a coding agent (MCP)](#using-qa-runner-with-a-coding-agent-mcp)
 - [Device profiles](#device-profiles)
 - [Reports](#reports)
 - [Optional: web dashboard](#optional-web-dashboard)
@@ -149,7 +150,7 @@ sequenceDiagram
 
 **This dual setup is intentionally a stopgap.** It exists so the tool works whether or not you have an API key, but it has rough edges:
 
-- The local `claude` CLI path currently launches the subprocess with `--dangerously-skip-permissions` and feeds it untrusted page content. **Treat the keyless local path as a convenience for trusted, local development only.** Prefer an API key for anything beyond that.
+- The local `claude` CLI path launches the subprocess with `--tools ""` (no tools available), so the local agent cannot run commands or touch files even though it is fed untrusted page content — it can only return a text/vision answer. (Earlier versions used `--dangerously-skip-permissions`; that has been removed.) An API key is still the cleaner, fully-isolated path.
 - The local path is also less reliable than the API for structured (JSON) output, since it drives a full agent rather than a single model call.
 
 **Planned direction:** consolidate onto a single, explicit **API-key-based path**, then generalise `callClaudeApi()` into a **pluggable AI-provider interface** (`AIProvider`) so the model/vendor (Anthropic, a local model, or another provider) becomes configurable — the same way `IBrowserEngine` already makes the browser swappable. Until then, **set `ANTHROPIC_API_KEY`** for reliable, production-grade runs.
@@ -214,7 +215,7 @@ npm run qa -- tests/fixtures/example.qa.md --env .env
 
 **Option B — local Claude Code CLI (no API key):**
 
-Install Claude Code and sign in so the `claude` command works in your shell. qa-runner detects the missing key and drives `claude` locally. ⚠️ See the [AI provider note](#ai-provider-current-state--future-direction) — this path runs an autonomous local agent and is best kept to trusted local use.
+Install Claude Code and sign in so the `claude` command works in your shell. qa-runner detects the missing key and drives `claude` locally, with all tools disabled (`--tools ""`) so it can only read the prompt/screenshot and answer — it cannot run commands or modify files. See the [AI provider note](#ai-provider-current-state--future-direction).
 
 ### 5. Run your first test
 
@@ -313,9 +314,19 @@ sla: 5000ms
 
 `${VAR}` references in step values, `base_url`, and `auth` fields are expanded from the environment at parse time (unset variables are left intact and a warning is printed).
 
-### `.qa/` folder mode
+### Where tests live — discovery
 
-Point qa-runner at a **folder** instead of a single file: every `.qa.md` inside becomes a suite (folder name = route), a top-level `config.yml` is merged into all suites, and a `_shared/` folder is skipped.
+A test is **any `*.qa.md` file in the project**; qa-runner walks the whole tree to find them (ADR-0006). You can:
+
+- Co-locate a **`.qa/` folder next to the code it tests** — and have many: `src/checkout/.qa/cart.qa.md`, `src/auth/.qa/login.qa.md`.
+- Keep a **root `.qa/`** folder, optionally with feature subfolders (`.qa/checkout/…`).
+- Or drop a **loose `.qa.md`** anywhere.
+
+Discovery skips `node_modules`, `.git`, build/output dirs (`dist`, `web-dist`, `.next`, `build`, `coverage`, `.qa-output`), other dot-directories, and `_`-prefixed folders (use `_shared/` for snippets that shouldn't run on their own).
+
+Each suite gets a **group** — its folder location relative to the project root, with any `.qa` segment stripped (`src/checkout/.qa/cart.qa.md` → group `src/checkout`). The group is an organizational label for `--group` selection and report sectioning; it is **not** a URL. Run a subset by pointing at a folder: `qa-runner run src/checkout`. Run everything with `qa-runner run`. List what would run with `qa-runner list`.
+
+A top-level `config.yml` (in `.qa/` or the project root) is merged into all suites:
 
 ```yaml
 # .qa/config.yml — defaults for all suites
@@ -335,7 +346,8 @@ Precedence: **test metadata** overrides **suite frontmatter** overrides **global
 ## CLI reference
 
 ```bash
-qa-runner [run] [input]      # input = a .qa.md file or a .qa/ folder (default: .qa)
+qa-runner [run] [input]      # no input → every .qa.md in the project; a file/folder → just that
+qa-runner list [input]       # list discovered .qa.md files (add --json)
 qa-runner generate <url>     # generate a .qa.md from a URL using Claude
 qa-runner record <url>       # record browser actions into a .qa.md
 ```
@@ -357,7 +369,7 @@ Exit code `0` = all passed, `1` = one or more failed.
 | `--baseline <dir>` | — | baseline screenshots dir for regression diffs |
 | `--network <profile>` | — | `fast` \| `slow-3g` \| `offline` |
 | `--notify <target>` | — | `slack` \| `teams` (uses `QA_WEBHOOK_URL`) |
-| `--route <pattern>` | — | filter by route (folder mode) |
+| `--group <pattern>` | — | run only tests in a group/folder (e.g. `src/checkout`) |
 | `--tag <tag>` | — | filter tests by tag |
 | `--ab-url <url>` | — | second URL for A/B comparison |
 | `--env <path>` | — | load environment variables from a file |
@@ -388,6 +400,52 @@ npx tsx src/cli.ts record https://example.com/checkout --output checkout.qa.md
 ```
 
 > `npm run qa --` forwards everything after `--` to the CLI. After `npm run build` you can use the `qa-runner` binary directly.
+
+---
+
+## Using qa-runner with a coding agent (MCP)
+
+qa-runner ships a built-in **MCP server** so a coding agent (Claude Code, etc.) inside
+*your* repo can learn the `.qa.md` format and drive the tool without guessing. Point your
+agent host at the bundled server:
+
+```jsonc
+// e.g. Claude Code: .mcp.json  ->  "mcpServers"
+{
+  "qa-runner": {
+    "command": "qa-runner-mcp"
+    // equivalently: { "command": "npx", "args": ["qa-runner", "mcp"] }
+  }
+}
+```
+
+Both `qa-runner-mcp` and `qa-runner mcp` start the same stdio server.
+
+**Resources**
+
+| URI                  | Contents |
+|----------------------|----------|
+| `qa-runner://guide`  | The full agent guide — writing + running tests, with best practices. |
+| `qa-runner://syntax` | A compact syntax cheat-sheet (verbs, frontmatter, assertion classes). |
+
+**Tools**
+
+| Tool                  | Purpose |
+|-----------------------|---------|
+| `qa_runner_guide`     | Fetch the full guide (read this first). |
+| `qa_syntax_reference` | Fetch the step/frontmatter/assertion cheat-sheet. |
+| `list_examples`       | List bundled example `.qa.md` files. |
+| `get_example`         | Fetch one bundled example by name. |
+| `validate_qa_test`    | Parse a `.qa.md` file and report structure + issues (unknown verbs, missing `base_url`, empty tests) so the agent can self-correct before running. |
+| `run_qa_tests`        | Run qa-runner on a file/folder (as a child process) and return a summary with the exit code. |
+
+The canonical guide the MCP serves lives at [`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md).
+**If the MCP server is unavailable, that guide and this README are the documented
+fallback** — an agent can read them directly to author and run tests. (The server itself
+falls back to this README if the guide file is missing on disk.)
+
+A typical agent loop: call `qa_runner_guide` → author `.qa/*.qa.md` → `validate_qa_test`
+→ `run_qa_tests` → read the summary and fix any failing steps.
 
 ---
 
@@ -498,7 +556,7 @@ Conventions are documented in `.claude/CLAUDE.md` — notably: no `as` casts, no
 - **AI latency** adds roughly 300–800 ms per assertion (mitigated by pipelining, batching, and caching; the deterministic-first path above removes it for mechanical asserts).
 - **AI dependency** — every assertion currently flows through Claude. No API key (and no local `claude` CLI) means no evaluations.
 - **Non-determinism on vague assertions** — "looks correct" can vary run to run. Prefer precise, checkable wording.
-- **Local CLI path security** — the keyless fallback runs an autonomous local agent with permissions skipped; use an API key outside trusted local development.
+- **Local CLI path** — the keyless fallback drives the local `claude` with all tools disabled (`--tools ""`), so it cannot run commands or write files; it only returns a text/vision answer. An API key remains the cleanest, fully-isolated path.
 - **API cost scales with volume** — large parallel suites against big pages accumulate spend; deterministic-first + caching are the mitigations.
 
 ---

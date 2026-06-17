@@ -11,6 +11,7 @@ import A11ySection from './A11ySection';
 import RegressionSection from './RegressionSection';
 import DeviceMatrixSection from './DeviceMatrixSection';
 import TrendsSection from './TrendsSection';
+import { useToast } from '../ToastProvider';
 import type { RunReport, AnomalyReport, A11yIssue, RegressionDiff } from '@/types/qa-runner';
 import type { HistoryEntry } from '@/app/api/run/history/route';
 
@@ -25,6 +26,7 @@ function SkeletonCards() {
 }
 
 export default function ResultsPage() {
+  const toast = useToast();
   const searchParams = useSearchParams();
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
@@ -45,7 +47,9 @@ export default function ResultsPage() {
         if (fromUrl && entries.some((e) => e.runId === fromUrl)) setSelected(fromUrl);
         else if (entries.length > 0) setSelected(entries[0].runId);
       })
-      .catch(() => {})
+      .catch(() => {
+        toast.error('Could not load run history', 'The local server could not return past runs.');
+      })
       .finally(() => setHistoryLoaded(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

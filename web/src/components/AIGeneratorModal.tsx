@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { CircleCheckIcon } from './icons';
+import { useToast } from './ToastProvider';
 
 interface Props {
   defaultUrl?: string;
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export default function AIGeneratorModal({ defaultUrl = 'http://localhost:3000', onClose, onSaveAndRun }: Props) {
+  const toast = useToast();
   const [description, setDescription] = useState('');
   const [url, setUrl] = useState(defaultUrl);
   const [loading, setLoading] = useState(false);
@@ -38,21 +40,34 @@ export default function AIGeneratorModal({ defaultUrl = 'http://localhost:3000',
     }
   }
 
+  async function saveFile(): Promise<boolean> {
+    try {
+      const res = await fetch('/api/files', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: savePath, content }),
+      });
+      if (!res.ok) {
+        const msg = await res.json().then((b: { error?: string }) => b.error).catch(() => null);
+        toast.error('Could not save the test file', msg ?? `HTTP ${res.status}`);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      toast.error('Could not save the test file', String(err));
+      return false;
+    }
+  }
+
   async function handleSave() {
-    await fetch('/api/files', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: savePath, content }),
-    });
-    setSaved(true);
+    if (await saveFile()) {
+      setSaved(true);
+      toast.success('Test saved', savePath);
+    }
   }
 
   async function handleSaveAndRun() {
-    await fetch('/api/files', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: savePath, content }),
-    });
+    if (!(await saveFile())) return;
     onSaveAndRun(savePath);
     onClose();
   }

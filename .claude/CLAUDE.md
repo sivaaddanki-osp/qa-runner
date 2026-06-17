@@ -1,7 +1,8 @@
 # qa-runner — Claude Code Conventions
 
 ## Project Overview
-AI-powered visual QA automation CLI. Reads `.qa.md` test files (single file or `.qa/` folder),
+AI-powered visual QA automation CLI. Discovers `.qa.md` test files across the project (any
+`.qa/` folder or loose; see ADR-0006),
 drives a browser via Playwright or Claude Chrome, and produces rich HTML reports with anomaly
 screenshots and plain-English explanations.
 

@@ -188,10 +188,10 @@ describe('parseMarkdownFile', () => {
     expect(suite.tests[0].tags).toEqual(['smoke', 'auth']);
   });
 
-  it('assigns route to test', () => {
+  it('assigns group to test', () => {
     writeFileSync(join(TMP, 'test.qa.md'), BASIC_MD);
     const suite = parseMarkdownFile(join(TMP, 'test.qa.md'), 'auth');
-    expect(suite.tests[0].route).toBe('auth');
+    expect(suite.tests[0].group).toBe('auth');
   });
 
   it('parses multiple tests', () => {
@@ -305,16 +305,16 @@ describe('resolveInput — folder', () => {
     expect(suites).toHaveLength(2);
   });
 
-  it('assigns route from folder name', () => {
+  it('assigns group from folder name', () => {
     const { suites } = resolveInput(join(TMP, '.qa'));
-    const routes = suites.map((s) => s.route).sort();
-    expect(routes).toEqual(['auth', 'checkout']);
+    const groups = suites.map((s) => s.group).sort();
+    expect(groups).toEqual(['auth', 'checkout']);
   });
 
-  it('filters by route', () => {
+  it('filters by group', () => {
     const { suites } = resolveInput(join(TMP, '.qa'), 'checkout');
     expect(suites).toHaveLength(1);
-    expect(suites[0].route).toBe('checkout');
+    expect(suites[0].group).toBe('checkout');
   });
 
   it('filters by tag', () => {
@@ -328,7 +328,7 @@ describe('resolveInput — folder', () => {
     writeFileSync(join(TMP, '.qa', 'config.yml'), 'base_url: https://global.example.com\n');
     const { suites } = resolveInput(join(TMP, '.qa'));
     // Login Suite has its own base_url — it should win over global
-    const loginSuite = suites.find((s) => s.route === 'auth');
+    const loginSuite = suites.find((s) => s.group === 'auth');
     expect(loginSuite?.config.base_url).toBe('https://example.com');
   });
 
@@ -340,7 +340,57 @@ describe('resolveInput — folder', () => {
       `---\nsuite: Cart\n---\n\n## Test: T\n\n- Navigate to /\n`,
     );
     const { suites } = resolveInput(join(TMP, '.qa'));
-    const cart = suites.find((s) => s.route === 'checkout');
+    const cart = suites.find((s) => s.group === 'checkout');
     expect(cart?.config.base_url).toBe('https://global.example.com');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// resolveInput — project-wide discovery (ADR-0006)
+// ---------------------------------------------------------------------------
+
+describe('resolveInput — project-wide discovery', () => {
+  const MIN_MD = `---\nsuite: S\nbase_url: https://x.com\n---\n\n## Test: T\n\n- Navigate to /\n`;
+
+  beforeEach(() => {
+    // Co-located .qa next to code, a root flat .qa, and a stray .qa.md
+    mkdirSync(join(TMP, 'src', 'checkout', '.qa'), { recursive: true });
+    mkdirSync(join(TMP, '.qa'), { recursive: true });
+    mkdirSync(join(TMP, 'tests'), { recursive: true });
+    writeFileSync(join(TMP, 'src', 'checkout', '.qa', 'cart.qa.md'), MIN_MD);
+    writeFileSync(join(TMP, '.qa', 'login.qa.md'), MIN_MD);
+    writeFileSync(join(TMP, 'tests', 'stray.qa.md'), MIN_MD);
+    // These must NOT be discovered:
+    mkdirSync(join(TMP, 'node_modules', 'qa-runner', 'tests', 'fixtures'), { recursive: true });
+    mkdirSync(join(TMP, 'src', 'checkout', '.qa', '_shared'), { recursive: true });
+    mkdirSync(join(TMP, '.git'), { recursive: true });
+    writeFileSync(join(TMP, 'node_modules', 'qa-runner', 'tests', 'fixtures', 'x.qa.md'), MIN_MD);
+    writeFileSync(join(TMP, 'src', 'checkout', '.qa', '_shared', 'nav.qa.md'), MIN_MD);
+    writeFileSync(join(TMP, '.git', 'hook.qa.md'), MIN_MD);
+  });
+
+  it('finds tests in any .qa/ folder, at the root, and loose', () => {
+    const { suites } = resolveInput(TMP);
+    expect(suites).toHaveLength(3);
+  });
+
+  it('excludes node_modules, _shared, and dot-directories', () => {
+    const { suites } = resolveInput(TMP);
+    const paths = suites.map((s) => s.filePath.replace(/\\/g, '/'));
+    expect(paths.some((p) => p.includes('node_modules'))).toBe(false);
+    expect(paths.some((p) => p.includes('_shared'))).toBe(false);
+    expect(paths.some((p) => p.includes('/.git/'))).toBe(false);
+  });
+
+  it('derives group from the file location with .qa stripped', () => {
+    const { suites } = resolveInput(TMP);
+    const groups = suites.map((s) => s.group).sort();
+    expect(groups).toEqual(['', 'src/checkout', 'tests']);
+  });
+
+  it('scopes to a subfolder when given an explicit path', () => {
+    const { suites } = resolveInput(join(TMP, 'src', 'checkout'));
+    expect(suites).toHaveLength(1);
+    expect(suites[0].group).toBe('');
   });
 });

@@ -98,10 +98,17 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const entry = (await req.json()) as HistoryEntry;
-  const history = readHistory();
-  history.unshift(entry);
-  if (history.length > 50) history.length = 50;
-  writeHistory(history);
-  return NextResponse.json({ ok: true });
+  try {
+    const entry = (await req.json()) as HistoryEntry;
+    const history = readHistory();
+    history.unshift(entry);
+    if (history.length > 50) history.length = 50;
+    writeHistory(history);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json(
+      { error: `Could not save run history: ${String(err)}` },
+      { status: 500 },
+    );
+  }
 }

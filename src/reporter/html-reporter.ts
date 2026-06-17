@@ -22,8 +22,8 @@ interface MatrixRow {
 }
 
 interface SuiteResultView {
-  routeId: string;
-  route: string;
+  groupId: string;
+  group: string;
   name: string;
   passed: number;
   total: number;
@@ -102,8 +102,8 @@ function buildViewModel(report: RunReport): ReportViewModel {
     }
 
     return {
-      routeId: String(idx),
-      route: suite.suite.route,
+      groupId: String(idx),
+      group: suite.suite.group,
       name: suite.suite.name,
       passed,
       total: suite.results.length,

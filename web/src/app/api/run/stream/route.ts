@@ -31,11 +31,20 @@ export async function GET(req: NextRequest) {
         }
       }
 
+      // The exit marker carries the process exit code; forward it as a typed event so
+      // the client can distinguish a clean finish (0) from a crash/failure (non-zero)
+      // before the stream closes.
+      function sendExit(line: string) {
+        const code = Number(line.slice('__PROCESS_EXIT__:'.length).trim());
+        send({ type: 'run_exit', runId, code: Number.isNaN(code) ? 1 : code });
+      }
+
       // Drain buffered lines first
       for (const line of entry.lines) {
         const event = parseStdoutLine(line, ctx);
         if (event) send(event);
         if (line.startsWith('__PROCESS_EXIT__')) {
+          sendExit(line);
           controller.close();
           return;
         }
@@ -52,6 +61,7 @@ export async function GET(req: NextRequest) {
         const event = parseStdoutLine(line, ctx);
         if (event) send(event);
         if (line.startsWith('__PROCESS_EXIT__')) {
+          sendExit(line);
           try { controller.close(); } catch { /* already closed */ }
           removeListener();
         }
