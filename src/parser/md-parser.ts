@@ -209,8 +209,8 @@ function parseAuthConfig(value: unknown): AuthConfig | undefined {
     auth.password = expandEnv(value.password);
   if (hasKey(value, 'loginUrl') && typeof value.loginUrl === 'string')
     auth.loginUrl = expandEnv(value.loginUrl);
-  if (hasKey(value, 'cookieFile') && typeof value.cookieFile === 'string')
-    auth.cookieFile = expandEnv(value.cookieFile);
+  if (hasKey(value, 'sessionFile') && typeof value.sessionFile === 'string')
+    auth.sessionFile = expandEnv(value.sessionFile);
   return auth;
 }
 

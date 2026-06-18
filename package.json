@@ -49,6 +49,8 @@
     "build": "tsc && npm run build:web",
     "build:cli": "tsc",
     "build:web": "npm --prefix web run build && node scripts/bundle-web.mjs",
+    "clean": "node scripts/clean.mjs",
+    "rebuild": "npm run clean && npm run build",
     "dev": "tsx src/cli.ts",
     "qa": "tsx src/cli.ts",
     "start": "node dist/cli.js",

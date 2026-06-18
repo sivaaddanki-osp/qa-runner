@@ -1,4 +1,5 @@
 import { createRequire } from 'module';
+import { existsSync } from 'fs';
 import {
   chromium,
   devices as playwrightDevices,
@@ -9,6 +10,7 @@ import {
   type BrowserContextOptions,
 } from 'playwright-core';
 import type { IBrowserEngine } from './interface.js';
+import { performLogin } from './auth.js';
 import type {
   DeviceProfile,
   NetworkProfile,
@@ -16,6 +18,7 @@ import type {
   UISnapshot,
   PageSnapshot,
   SnapshotElement,
+  AuthConfig,
 } from '../types.js';
 
 const requireModule = createRequire(import.meta.url);
@@ -481,6 +484,7 @@ export class PlaywrightEngine implements IBrowserEngine {
     network?: NetworkProfile,
     headless = true,
     disableCors = false,
+    storageStatePath?: string,
   ): Promise<void> {
     const args = disableCors ? ['--disable-web-security', '--disable-site-isolation-trials'] : [];
     this.browser = await chromium.launch({ headless, slowMo: headless ? 0 : 300, args });
@@ -496,6 +500,12 @@ export class PlaywrightEngine implements IBrowserEngine {
           isMobile: device.isMobile,
           hasTouch: device.hasTouch,
         };
+
+    // Start the context from a saved Session (cached or explicit) so the run begins
+    // authenticated. Guarded: a missing file would make newContext throw.
+    if (storageStatePath && existsSync(storageStatePath)) {
+      contextOptions.storageState = storageStatePath;
+    }
 
     this.context = await this.browser.newContext(contextOptions);
 
@@ -520,6 +530,15 @@ export class PlaywrightEngine implements IBrowserEngine {
     }
 
     this.page = this.newTrackedPage(await this.context.newPage());
+  }
+
+  login(cred: AuthConfig, baseUrl?: string): Promise<boolean> {
+    return performLogin(this.getPage(), cred, baseUrl);
+  }
+
+  async saveSession(path: string): Promise<void> {
+    if (!this.context) throw new Error('saveSession: engine not launched');
+    await this.context.storageState({ path });
   }
 
   // Wires a 'crash' listener so a renderer crash flips a flag instead of silently

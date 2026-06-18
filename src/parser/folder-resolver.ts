@@ -24,8 +24,8 @@ function parseAuthConfig(value: unknown): AuthConfig | undefined {
   if (hasKey(value, 'loginUrl') && typeof value.loginUrl === 'string') {
     auth.loginUrl = value.loginUrl;
   }
-  if (hasKey(value, 'cookieFile') && typeof value.cookieFile === 'string') {
-    auth.cookieFile = value.cookieFile;
+  if (hasKey(value, 'sessionFile') && typeof value.sessionFile === 'string') {
+    auth.sessionFile = value.sessionFile;
   }
   return auth;
 }

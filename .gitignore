@@ -31,6 +31,8 @@ qa.md
 .env
 .env.local
 .env.*.local
+# qa-runner test-target secrets (canonical local credential store)
+.qa/.env
 
 # Logs
 *.log

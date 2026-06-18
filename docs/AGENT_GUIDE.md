@@ -84,10 +84,16 @@ tags: [smoke]
 | `devices`     | string[]                            | Suite-wide device groups. |
 | `network`     | `fast` \| `slow-3g` \| `offline`    | Throttling profile. |
 | `description` | string                              | Free text; given to the AI evaluator as context. |
-| `auth`        | object                              | `username`, `password`, `loginUrl`, `cookieFile`. |
+| `auth`        | object                              | `loginUrl`, `username`, `password`, `sessionFile`. |
 
-`auth` enables automatic login before the suite runs. Prefer `${VAR}` references for
-credentials (see **Environment variables**).
+`auth` enables automatic login before the suite runs. qa-runner navigates to `loginUrl`,
+heuristically fills the username and password fields, and submits. The authenticated session
+(cookies + localStorage) is cached and reused across runs (keyed by `loginUrl`+`username`);
+it auto-re-logins when the session goes stale. Always use `${VAR}` for `username`/`password`
+(see **Credentials & secrets**) — never inline them.
+
+For logins the heuristics can't drive (SSO, OTP, multi-step), set `sessionFile` to a
+pre-captured Playwright storageState file instead; qa-runner loads it and skips scripted login.
 
 ### Per-test metadata (lines between `## Test:` and the first step)
 
@@ -164,27 +170,46 @@ Reserve AI assertions for things only a human/model can judge:
 
 ---
 
-## Environment variables
+## Credentials & secrets (environment variables)
 
-`${VAR}` references in step targets/values **and** in frontmatter strings are expanded
-from `process.env` at run time. Unset variables are left intact and warned about (so a
-typo is visible, not silently empty).
+`${VAR}` references in step targets/values **and** in frontmatter strings (including `auth:`)
+are expanded from `process.env` at run time. Unset variables are left intact and warned about
+(so a typo is visible, not silently empty). **Secrets are referenced only via `${VAR}` — never
+inline them** in a `.qa.md`, so test files stay committable.
 
 ```markdown
 - Navigate to ${BASE_URL}/account
 - Fill password with: ${QA_PASS}
 ```
 
-Provide variables via the shell, or a `.env` file passed with `--env path/to/.env`.
+Where the values come from, in precedence order (highest wins):
+
+1. **Shell environment** — and in CI, the CI secret store. Always wins.
+2. **`--env path/to/.env`** — an explicit env file.
+3. **`.qa/.env`** — a gitignored, project-root file qa-runner auto-loads every run. This is the
+   canonical place to put local test-target credentials. (It is qa-runner's own file — *not*
+   your app's root `.env`.) The Companion UI can edit it under Settings → Test credentials.
 
 ---
 
-## API key (BYOK)
+## AI provider (pluggable)
 
-qa-runner needs a Claude API key for AI assertions, generation, and self-healing.
-Precedence: existing `ANTHROPIC_API_KEY` in the shell → `--env` file → the machine-level
-config at `~/.qa-runner/config.json` (written by `qa-runner ui`). If no API key is set,
-qa-runner falls back to the local `claude` CLI when present.
+AI assertions, generation, and self-healing run through a pluggable provider. Choose one
+with `--provider`, the `QA_RUNNER_PROVIDER` env var, or the UI Settings page (persisted to
+`~/.qa-runner/config.json`). Default is `copilot` (the no-key path).
+
+| `--provider` | Auth | When to use |
+|--------------|------|-------------|
+| `copilot` *(default)* | **none** — your local GitHub Copilot login | No API key. Drives the official `copilot` CLI; pick a model with `copilotModel` (`copilot help` lists them). |
+| `anthropic` | `ANTHROPIC_API_KEY` (shell → `--env` → config) | Hosted Claude SDK; reports token usage. Falls back to the local `claude` CLI if no key. |
+| `openai` | `OPENAI_API_KEY` (+ optional `OPENAI_BASE_URL`) | OpenAI, Azure OpenAI, GitHub Models, or any OpenAI-compatible / local endpoint. |
+| `claude-code` | **none** — your local Claude Code login | No API key. Drives the local `claude` CLI. |
+
+**No-key path (recommended for Copilot users):** install and sign in to the GitHub Copilot
+CLI, then run `qa-runner run --provider copilot`. Screenshot-based checks (`--strict-semantic`
+visual assertions, self-heal, generation) need a vision-capable model such as
+`claude-sonnet-4.5` or `gpt-4o`; text/snapshot assertions work on any model. CLI providers
+report no token counts and spawn one process per call.
 
 ---
 
@@ -206,6 +231,7 @@ qa-runner install-browsers     Download the Chromium build Playwright needs (one
 | Option                 | Default          | Meaning |
 |------------------------|------------------|---------|
 | `--engine <e>`         | `playwright`     | `playwright` or `chrome`. |
+| `--provider <id>`      | `copilot`        | `copilot` \| `anthropic` \| `openai` \| `claude-code`. `copilot`/`claude-code` need no API key. |
 | `--devices <group>`    | `desktop`        | `desktop` \| `mobile` \| `tablet` \| `all`. |
 | `--device <name>`      | —                | A specific device, e.g. `"iPhone 14 Pro"`. |
 | `--output <path>`      | `qa-report.html` | Report path. |
@@ -241,8 +267,9 @@ Follow these so test runs are fast, cheap, and don't flake:
 5. **Use `depends_on` for flows**, not giant tests. e.g. a `Login` test that other tests
    depend on. Dependent tests are skipped (not failed) if the prerequisite fails, keeping
    the report readable.
-6. **Never hardcode secrets.** Use `${VAR}` for credentials and tokens, and put login in
-   `auth:` frontmatter (with `cookieFile` to cache the session across runs).
+6. **Never hardcode secrets.** Use `${VAR}` for credentials and tokens (kept in `.qa/.env` or
+   the shell), and put login in `auth:` frontmatter — the session is cached across runs
+   automatically; use `sessionFile` for SSO/OTP flows.
 7. **Reference elements by their visible label or accessible name** ("Add to cart",
    "Email", "Search"). Avoid brittle CSS/XPath-style descriptions — the engine resolves
    from the accessibility tree and visible text.

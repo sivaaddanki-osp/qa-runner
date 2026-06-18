@@ -1,8 +1,9 @@
 import { mkdirSync, readFileSync, existsSync } from 'fs';
-import { join, relative, resolve } from 'path';
+import { dirname, join, relative, resolve } from 'path';
 import { randomUUID } from 'crypto';
 import { PlaywrightEngine } from './engine/playwright-engine.js';
 import { ChromeEngine } from './engine/chrome-engine.js';
+import { sessionPathFor } from './engine/auth.js';
 import { classifySuites } from './orchestrator/assertion-classifier.js';
 import { ClaudeRunner } from './orchestrator/claude-runner.js';
 import { resolveInput } from './parser/folder-resolver.js';
@@ -30,9 +31,13 @@ function deviceMatchesFilter(deviceName: string, filters: string[]): boolean {
   );
 }
 
-function loadEnvFile(envPath: string): void {
+// Loads KEY=VALUE pairs from an env file WITHOUT overwriting variables already in
+// the environment — so precedence is shell env > --env file > auto-loaded .qa/.env
+// (lower-precedence files are loaded later and skip keys already set). `silent`
+// suppresses the not-found notice for the optional auto-loaded .qa/.env.
+function loadEnvFile(envPath: string, silent = false): void {
   if (!existsSync(envPath)) {
-    process.stdout.write(`  [env] File not found: ${envPath}\n`);
+    if (!silent) process.stdout.write(`  [env] File not found: ${envPath}\n`);
     return;
   }
   const lines = readFileSync(envPath, 'utf-8').replace(/\r\n/g, '\n').split('\n');
@@ -42,10 +47,13 @@ function loadEnvFile(envPath: string): void {
       const eq = trimmed.indexOf('=');
       if (eq !== -1) {
         const key = trimmed.slice(0, eq).trim();
-        const raw = trimmed.slice(eq + 1).trim();
-        // Strip surrounding quotes so passwords with ! and spaces work as-is
-        const value = raw.replace(/^(['"])(.*)\1$/, '$2');
-        process.env[key] = value;
+        // Skip keys already set (shell or a higher-precedence file) so they win.
+        if (process.env[key] === undefined) {
+          const raw = trimmed.slice(eq + 1).trim();
+          // Strip surrounding quotes so passwords with ! and spaces work as-is
+          const value = raw.replace(/^(['"])(.*)\1$/, '$2');
+          process.env[key] = value;
+        }
       }
     }
   }
@@ -74,9 +82,15 @@ function reportNoTests(input: string, options: CLIOptions, missing: boolean): vo
 
 export async function run(input: string, options: CLIOptions): Promise<number> {
   if (options.env) loadEnvFile(options.env);
+  // Auto-load the project's gitignored secret file (lowest precedence: shell and
+  // --env both win). This is the canonical place to put test-target credentials,
+  // referenced from .qa.md via ${VAR}.
+  loadEnvFile(join(process.cwd(), '.qa', '.env'), true);
   // BYOK fallback: use the machine-level key from ~/.qa-runner/config.json when
   // no key came from the shell or an --env file.
   loadApiKeyIntoEnv();
+  // An explicit --provider flag wins over env/config for this run.
+  if (options.provider) process.env.QA_RUNNER_PROVIDER = options.provider;
 
   // Discover tests before any heavy setup (browser download) so a missing or empty
   // input fails fast with guidance rather than a stack trace or an empty report.
@@ -129,37 +143,81 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
       const engine = createEngine(options.engine);
       const network = options.network ?? suite.config.network;
 
+      // Resolve the Credential and the Session to load (cached or explicit) BEFORE
+      // launch, so the context can start authenticated. Chrome engine has no session
+      // support, so auth is Playwright-only.
+      const cred = suite.config.auth;
+      const usingAuth =
+        Boolean(cred && (cred.username || cred.sessionFile)) && options.engine !== 'chrome';
+      const sessionPath =
+        cred && !cred.sessionFile && (cred.username || cred.loginUrl)
+          ? sessionPathFor(process.cwd(), cred)
+          : undefined;
+      const loadPath =
+        cred?.sessionFile ?? (sessionPath && existsSync(sessionPath) ? sessionPath : undefined);
+
       const launchStart = Date.now();
-      await engine.launch(device, network, options.headless, options.disableCors);
+      await engine.launch(device, network, options.headless, options.disableCors, loadPath);
       stats.recordBrowserLaunch(Date.now() - launchStart);
+
+      // Pre-suite authentication phase: log in (or validate the loaded Session) and
+      // refresh the cached Session. A login failure fails the suite's tests.
+      let authFailed = false;
+      if (usingAuth && cred) {
+        let authed = false;
+        try {
+          authed = await engine.login(cred, baseUrl);
+          if (authed && sessionPath) {
+            mkdirSync(dirname(sessionPath), { recursive: true });
+            await engine.saveSession(sessionPath);
+          }
+        } catch (err) {
+          process.stderr.write(
+            `  [auth] ${suite.config.suite}: login error — ${err instanceof Error ? err.message : String(err)}\n`,
+          );
+        }
+        if (!authed) {
+          authFailed = true;
+          process.stdout.write(
+            `  ✗ [${device.name}] authentication failed — skipping ${suite.config.suite} tests\n`,
+          );
+          for (const test of suite.tests) {
+            results.push({ test, device, status: 'fail', steps: [], duration: 0, anomalies: [] });
+          }
+        }
+      }
 
       const passedTests = new Set<string>();
 
-      for (const test of suite.tests) {
-        const hasDeviceFilter = test.devices.length > 0;
-        const deviceAllowed = !hasDeviceFilter || deviceMatchesFilter(device.name, test.devices);
-        const depFailed = test.dependsOn && !passedTests.has(test.dependsOn);
+      if (!authFailed) {
+        for (const test of suite.tests) {
+          const hasDeviceFilter = test.devices.length > 0;
+          const deviceAllowed = !hasDeviceFilter || deviceMatchesFilter(device.name, test.devices);
+          const depFailed = test.dependsOn && !passedTests.has(test.dependsOn);
 
-        if (depFailed) {
-          process.stdout.write(
-            `  — [${device.name}] ${test.name} (skipped — ${test.dependsOn} did not pass)\n`,
-          );
-          results.push({ test, device, status: 'skip', steps: [], duration: 0, anomalies: [] });
-        } else if (deviceAllowed) {
-          process.stdout.write(`  » [${device.name}] ${test.name}\n`);
-          const result = await claudeRunner.runTest(
-            test,
-            engine,
-            device,
-            baseUrl,
-            suite.config.description,
-            suite.filePath,
-          );
-          if (result.status === 'pass') passedTests.add(test.name);
+          if (depFailed) {
+            process.stdout.write(
+              `  — [${device.name}] ${test.name} (skipped — ${test.dependsOn} did not pass)\n`,
+            );
+            results.push({ test, device, status: 'skip', steps: [], duration: 0, anomalies: [] });
+          } else if (deviceAllowed) {
+            process.stdout.write(`  » [${device.name}] ${test.name}\n`);
+            const result = await claudeRunner.runTest(
+              test,
+              engine,
+              device,
+              baseUrl,
+              suite.config.description,
+              suite.filePath,
+            );
+            if (result.status === 'pass') passedTests.add(test.name);
 
-          results.push(result);
-          const icon = result.status === 'pass' ? '✓' : '✗';
-          process.stdout.write(`  ${icon} [${device.name}] ${test.name} (${result.duration}ms)\n`);
+            results.push(result);
+            const icon = result.status === 'pass' ? '✓' : '✗';
+            process.stdout.write(
+              `  ${icon} [${device.name}] ${test.name} (${result.duration}ms)\n`,
+            );
+          }
         }
       }
 

@@ -260,6 +260,25 @@ describe('parser robustness', () => {
     delete process.env.QA_BASE;
   });
 
+  it('parses auth credentials, expands ${ENV}, and supports sessionFile (no cookieFile)', () => {
+    process.env.QA_U = 'alice@example.com';
+    process.env.QA_P = 'hunter2';
+    writeFileSync(
+      join(TMP, 'auth.qa.md'),
+      `---\nsuite: S\nauth:\n  username: \${QA_U}\n  password: \${QA_P}\n  loginUrl: /login\n  sessionFile: .qa/session.json\n  cookieFile: legacy.json\n---\n\n## Test: T\n\n- Navigate to /\n`,
+    );
+    const suite = parseMarkdownFile(join(TMP, 'auth.qa.md'), 'root');
+    const auth = suite.config.auth;
+    expect(auth?.username).toBe('alice@example.com');
+    expect(auth?.password).toBe('hunter2');
+    expect(auth?.loginUrl).toBe('/login');
+    expect(auth?.sessionFile).toBe('.qa/session.json');
+    // cookieFile was removed from the model — it must not be carried through.
+    expect(auth && 'cookieFile' in auth).toBe(false);
+    delete process.env.QA_U;
+    delete process.env.QA_P;
+  });
+
   it('splits quoted-comma array fields without mis-splitting', () => {
     const md = `---\nsuite: S\n---\n\n## Test: T\ntags: ["smoke, slow", regression]\n\n- Navigate to /\n`;
     writeFileSync(join(TMP, 'arr.qa.md'), md);

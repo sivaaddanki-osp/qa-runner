@@ -98,6 +98,20 @@ One CLI execution of a Project's tests (laptop or CI); in Cloud Mode it is recor
 The pluggable AI backend that judges assertions and proposes heals — the AI counterpart of the browser engine abstraction.
 _Avoid_: "model" for the abstraction (a Provider may expose several models)
 
+**Secret**:
+A sensitive value (password, token) referenced inside a Suite only via `${VAR}`, supplied from the environment — the gitignored `.qa/.env` file or the shell — and never written inline.
+_Avoid_: putting a real secret literal in a `.qa.md`.
+
+**Credential**:
+The `auth:` config on a Suite describing how to authenticate to the site under test: a `loginUrl` plus `${VAR}` `username`/`password`, or an explicit `sessionFile`.
+
+**Login**:
+The scripted flow that authenticates using a Credential — navigate to `loginUrl`, fill the username/password fields, submit. It runs once as setup before a Suite's Tests.
+_Avoid_: calling it a Step (Login is pre-suite setup, not a test Step).
+
+**Session**:
+The cached authenticated browser state (Playwright storageState) produced by a Login, reused across Runs and keyed by Credential identity (`loginUrl`+`username`); refreshed when it goes stale (a login form reappears).
+
 ## Relationships
 
 - A **Suite** contains **Tests**; a **Test** contains ordered **Steps**
@@ -108,6 +122,7 @@ _Avoid_: "model" for the abstraction (a Provider may expose several models)
 - A **Test File** holds one **Suite**; each edit or approved **Heal Proposal** creates a new **Test File Version**
 - A **Run** executes the **Test File Versions** that were current when it started; its results link back to those exact versions
 - In **Cloud Mode** a heal becomes a **Heal Proposal**; in **Local Mode** it rewrites the file directly
+- A **Suite** may carry a **Credential** (`auth:`); before its **Tests** run, **Login** establishes a **Session** that is cached and reused across **Runs**. A **Secret** is referenced in a Suite only via `${VAR}` and resolved from the environment
 
 ## Example dialogue
 
@@ -133,3 +148,7 @@ _Avoid_: "model" for the abstraction (a Provider may expose several models)
 - "route" was used for both a Suite's folder-derived label and the URL a test visits —
   resolved: the folder label is **Group**; the URL under test comes only from `base_url`
   + `Navigate` steps and is never inferred from disk layout (2026-06-16, ADR-0006).
+- `auth:` frontmatter was documented as "automatic login" but never executed, and secrets
+  were passed ad-hoc — resolved into the **Credential** / **Login** / **Session** model;
+  secrets standardized on `${VAR}` + a gitignored `.qa/.env`; `cookieFile` replaced by
+  `sessionFile` (Playwright storageState) (2026-06-18, ADR-0007).

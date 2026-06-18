@@ -1,18 +1,26 @@
 #!/usr/bin/env node
 import { Command } from 'commander';
+import { readFileSync } from 'fs';
 import { relative, resolve } from 'path';
 import { run } from './runner.js';
 import { discoverQaFiles } from './parser/folder-resolver.js';
-import { generateTestsFromUrl } from './features/generator.js';
+import { generateTestsFromUrl, generateTestsFromDescription } from './features/generator.js';
 import { recordSession } from './features/recorder.js';
 import { startWatchMode } from './features/watch-mode.js';
 import { isChromiumInstalled, installChromium } from './browser-install.js';
 import { startUi } from './ui-command.js';
 import { startMcpServer } from './mcp/server.js';
-import type { CLIOptions, Engine, NetworkProfile, ReportFormat } from './types.js';
+import { loadApiKeyIntoEnv } from './config.js';
+import type { CLIOptions, Engine, NetworkProfile, ProviderId, ReportFormat } from './types.js';
 
 function isEngine(value: string): value is Engine {
   return value === 'playwright' || value === 'chrome';
+}
+
+function isProviderId(value: string): value is ProviderId {
+  return (
+    value === 'anthropic' || value === 'openai' || value === 'claude-code' || value === 'copilot'
+  );
 }
 
 function isNetworkProfile(value: string): value is NetworkProfile {
@@ -33,6 +41,7 @@ function optStr(value: unknown): string | undefined {
 
 interface RunOpts {
   engine: unknown;
+  provider: unknown;
   devices: unknown;
   device: unknown;
   output: unknown;
@@ -64,6 +73,10 @@ program
   .command('run [input]', { isDefault: true })
   .description('Run QA tests. With no input, runs every .qa.md file in the project')
   .option('--engine <engine>', 'Browser engine: playwright | chrome', 'playwright')
+  .option(
+    '--provider <id>',
+    'AI provider: anthropic | openai | claude-code | copilot (default: anthropic / config)',
+  )
   .option('--devices <profile>', 'Device group: desktop | mobile | tablet | all', 'desktop')
   .option('--device <name>', 'Specific device name (e.g. "iPhone 14 Pro")')
   .option('--output <path>', 'Report output path', 'qa-report.html')
@@ -95,8 +108,11 @@ program
     const rawFormat = str(opts.format, 'html');
     const rawNetwork = optStr(opts.network);
 
+    const rawProvider = optStr(opts.provider);
+
     const options: CLIOptions = {
       engine: isEngine(rawEngine) ? rawEngine : 'playwright',
+      provider: rawProvider && isProviderId(rawProvider) ? rawProvider : undefined,
       devices: str(opts.devices, 'desktop'),
       device: optStr(opts.device),
       output: str(opts.output, 'qa-report.html'),
@@ -133,14 +149,49 @@ program
 
 interface GenerateOpts {
   output: unknown;
+  provider: unknown;
+  descriptionFile: unknown;
+  baseUrl: unknown;
 }
 
 program
-  .command('generate <url>')
-  .description('Generate a .qa.md test file from a URL using Claude')
+  .command('generate [url]')
+  .description(
+    'Generate a .qa.md test file from a URL (or --description-file) using your AI provider',
+  )
   .option('--output <path>', 'Output file path', 'generated.qa.md')
-  .action(async (url: string, opts: GenerateOpts) => {
+  .option(
+    '--provider <id>',
+    'AI provider: anthropic | openai | claude-code | copilot (default: anthropic / config)',
+  )
+  .option(
+    '--description-file <path>',
+    'Generate from a free-form scenario description (read from this file) instead of a URL',
+  )
+  .option(
+    '--base-url <url>',
+    'Base URL to embed when using --description-file',
+    'http://localhost:3000',
+  )
+  .action(async (url: string | undefined, opts: GenerateOpts) => {
     const output = str(opts.output, 'generated.qa.md');
+    loadApiKeyIntoEnv();
+    const rawProvider = optStr(opts.provider);
+    if (rawProvider && isProviderId(rawProvider)) process.env.QA_RUNNER_PROVIDER = rawProvider;
+
+    const descriptionFile = optStr(opts.descriptionFile);
+    if (descriptionFile) {
+      const description = readFileSync(descriptionFile, 'utf-8');
+      const baseUrl = str(opts.baseUrl, 'http://localhost:3000');
+      await generateTestsFromDescription(description, baseUrl, output);
+      process.stdout.write(`Saved to ${output}\n`);
+      return;
+    }
+
+    if (!url) {
+      process.stderr.write('Provide a <url> or --description-file <path>.\n');
+      process.exit(1);
+    }
     process.stdout.write(`Generating tests from ${url}...\n`);
     await generateTestsFromUrl(url, output);
     process.stdout.write(`Saved to ${output}\n`);

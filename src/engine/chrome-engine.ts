@@ -5,6 +5,7 @@ import type {
   A11yIssue,
   UISnapshot,
   PageSnapshot,
+  AuthConfig,
 } from '../types.js';
 
 const NOT_LAUNCHED =
@@ -23,8 +24,17 @@ export class ChromeEngine implements IBrowserEngine {
     _network?: NetworkProfile,
     _headless?: boolean,
     _disableCors?: boolean,
+    _storageStatePath?: string,
   ): Promise<void> {
     return Promise.reject(new Error(NOT_LAUNCHED));
+  }
+
+  login(_cred: AuthConfig, _baseUrl?: string): Promise<boolean> {
+    return Promise.reject(new Error('ChromeEngine.login: not supported — use --engine playwright'));
+  }
+
+  saveSession(_path: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.saveSession: not supported'));
   }
 
   navigate(url: string): Promise<void> {

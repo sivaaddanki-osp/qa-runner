@@ -2,59 +2,48 @@ export const runtime = 'nodejs';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { spawn } from 'child_process';
-import { existsSync } from 'fs';
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
+import { randomBytes } from 'crypto';
 import { ROOT_DIR } from '@/lib/file-utils';
+import { cliInvocation } from '@/lib/cli-command';
 
-function resolveClaudeCmd(): string {
-  if (process.platform !== 'win32') return 'claude';
-  const candidates = [
-    process.env.APPDATA ? join(process.env.APPDATA, 'npm', 'claude.cmd') : '',
-    process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'npm', 'claude.cmd') : '',
-    process.env.APPDATA ? join(process.env.APPDATA, 'npm', 'claude') : '',
-  ].filter(Boolean);
-  return candidates.find((p) => existsSync(p)) ?? 'claude';
-}
+// Delegates to the qa-runner CLI `generate --description-file` so generation uses
+// whatever AI provider the user configured (Anthropic / OpenAI / Claude Code /
+// Copilot), instead of hardcoding the `claude` CLI. The web build stays
+// decoupled from the root package's source.
+function runGenerate(descriptionPath: string, outputPath: string, baseUrl: string): Promise<void> {
+  const { cmd, baseArgs } = cliInvocation();
+  const args = [
+    ...baseArgs,
+    'generate',
+    '--description-file',
+    descriptionPath,
+    '--base-url',
+    baseUrl,
+    '--output',
+    outputPath,
+  ];
 
-// Use async spawn + stdin to avoid cmd.exe argument length limits on Windows
-function callClaude(prompt: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const cmd = resolveClaudeCmd();
-
-    const child = spawn(cmd, ['--print', '--output-format', 'text'], {
-      cwd: ROOT_DIR,
-      env: process.env,
-      shell: true,
-    });
-
-    let stdout = '';
+    const child = spawn(cmd, args, { cwd: ROOT_DIR, env: process.env, shell: true });
     let stderr = '';
-
-    child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
-
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error('Claude CLI timed out after 120s'));
+      reject(new Error('Generation timed out after 120s'));
     }, 120000);
-
     child.on('close', (code) => {
       clearTimeout(timer);
-      if ((code ?? 1) !== 0) {
-        reject(new Error(stderr.trim() || `Claude exited with code ${String(code)}`));
-      } else {
-        resolve(stdout.trim());
-      }
+      if ((code ?? 1) !== 0) reject(new Error(stderr.trim() || `generate exited with code ${String(code)}`));
+      else resolve();
     });
-
     child.on('error', (err) => {
       clearTimeout(timer);
       reject(err);
     });
-
-    // Pipe prompt via stdin — avoids Windows cmd.exe argument parsing issues
-    child.stdin?.write(prompt);
-    child.stdin?.end();
   });
 }
 
@@ -63,39 +52,24 @@ export async function POST(req: NextRequest) {
   if (!description?.trim()) return NextResponse.json({ error: 'Missing description' }, { status: 400 });
 
   const url = baseUrl || 'http://localhost:3000';
-
-  const prompt = `Generate a .qa.md test file for the following QA scenario.
-
-Description: ${description}
-App base URL: ${url}
-
-Rules:
-- Use ONLY these step types: Navigate to <path>, Click: <visible text or aria-label>, Fill <field label>: <value>, Assert: <what should be visible/true>, Screenshot: <name>
-- Keep each assertion specific and observable (not vague)
-- Navigate before clicking or asserting on a new page
-- Use realistic user flows
-- Include 2-4 tests covering the described scenario
-- Do NOT wrap output in markdown code blocks
-
-Output ONLY valid .qa.md content starting with the frontmatter block:
-
----
-suite: Suite Name
-base_url: ${url}
----
-
-## Test: Test Name
-priority: medium
-
-- Navigate to /
-`;
+  const id = randomBytes(4).toString('hex');
+  const tmpDir = join(ROOT_DIR, '.qa-output', `gen-${id}`);
+  const descriptionPath = join(tmpDir, 'description.txt');
+  const outputPath = join(tmpDir, 'generated.qa.md');
 
   try {
-    let content = await callClaude(prompt);
-    // Strip markdown code fences if Claude wrapped it anyway
-    content = content.replace(/^```(?:markdown|yaml|md)?\n?/, '').replace(/\n?```$/, '').trim();
+    mkdirSync(tmpDir, { recursive: true });
+    writeFileSync(descriptionPath, description, 'utf-8');
+    await runGenerate(descriptionPath, outputPath, url);
+    const content = readFileSync(outputPath, 'utf-8').trim();
     return NextResponse.json({ content });
   } catch (err) {
-    return NextResponse.json({ error: `Claude CLI error: ${String(err)}` }, { status: 500 });
+    return NextResponse.json({ error: `Generation error: ${String(err)}` }, { status: 500 });
+  } finally {
+    try {
+      rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
   }
 }

@@ -275,8 +275,10 @@ export async function startMcpServer(): Promise<void> {
         name: 'run_qa_tests',
         description:
           'Run qa-runner on a .qa.md file or .qa/ folder and return a summary (exit code ' +
-          'and CLI output). Requires the package to be built and a Claude API key for AI ' +
-          'assertions. Runs the CLI as a child process.',
+          'and CLI output). Requires the package to be built. AI assertions use the ' +
+          'configured provider (anthropic | openai | copilot | claude-code) — `copilot` and ' +
+          '`claude-code` need no API key (they reuse your local CLI login). Runs the CLI as a ' +
+          'child process.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -287,6 +289,13 @@ export async function startMcpServer(): Promise<void> {
             },
             tag: { type: 'string', description: 'Run only tests with this tag (e.g. "smoke").' },
             headed: { type: 'boolean', description: 'Show the browser window (default headless).' },
+            provider: {
+              type: 'string',
+              enum: ['anthropic', 'openai', 'claude-code', 'copilot'],
+              description:
+                'AI provider override for this run. Omit to use the configured default ' +
+                '(anthropic, or the local `claude`/`copilot` CLI when no key is set).',
+            },
           },
         },
       },
@@ -336,6 +345,15 @@ export async function startMcpServer(): Promise<void> {
       if (tag) extra.push('--tag', tag);
       if (typeof args === 'object' && args !== null && 'headed' in args && args.headed === true) {
         extra.push('--no-headless');
+      }
+      const provider = getStringArg(args, 'provider');
+      if (
+        provider === 'anthropic' ||
+        provider === 'openai' ||
+        provider === 'claude-code' ||
+        provider === 'copilot'
+      ) {
+        extra.push('--provider', provider);
       }
       const summary = await runTests(input, extra);
       return textResult(summary);

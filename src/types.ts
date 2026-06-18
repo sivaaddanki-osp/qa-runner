@@ -1,4 +1,7 @@
+import type { ProviderId } from './ai/types.js';
+
 export type Engine = 'playwright' | 'chrome';
+export type { ProviderId };
 export type NetworkProfile = 'fast' | 'slow-3g' | 'offline';
 export type Priority = 'low' | 'medium' | 'high' | 'critical';
 export type ReportFormat = 'html' | 'json' | 'markdown';
@@ -31,7 +34,10 @@ export interface AuthConfig {
   username?: string;
   password?: string;
   loginUrl?: string;
-  cookieFile?: string;
+  // Explicit Playwright storageState file (cookies + localStorage) to reuse instead
+  // of a scripted login — the escape hatch for SSO/OTP/multi-step flows. When set,
+  // qa-runner skips scripted login and loads this session as-is.
+  sessionFile?: string;
 }
 
 export interface SuiteConfig {
@@ -267,6 +273,7 @@ export interface RunStats {
 
 export interface CLIOptions {
   engine: Engine;
+  provider?: ProviderId;
   devices: string;
   device?: string;
   output: string;

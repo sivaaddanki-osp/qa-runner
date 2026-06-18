@@ -1,6 +1,6 @@
 import { writeFileSync } from 'fs';
 import { chromium } from 'playwright-core';
-import { callClaude } from '../claude-code-client.js';
+import { callAi } from '../ai/provider.js';
 
 function parseGeneratorResponse(raw: string): string {
   const mdMatch = raw.match(/```markdown\s*([\s\S]+?)\s*```/);
@@ -48,8 +48,54 @@ tags: [smoke]
 - Screenshot: ...
 \`\`\``;
 
-  const text = await callClaude(prompt, screenshotBase64);
+  const text = await callAi({
+    userPrompt: prompt,
+    imageBase64: screenshotBase64,
+    tier: 'sonnet',
+    maxTokens: 4096,
+  });
   const content = parseGeneratorResponse(text);
 
+  writeFileSync(outputPath, content, 'utf-8');
+}
+
+/**
+ * Generates a .qa.md test file from a free-form description (no live page /
+ * screenshot). Backs the web "Generate" modal, which delegates here via the CLI
+ * so it inherits the configured AI provider instead of hardcoding Claude.
+ */
+export async function generateTestsFromDescription(
+  description: string,
+  baseUrl: string,
+  outputPath: string,
+): Promise<void> {
+  const prompt = `Generate a .qa.md test file for the following QA scenario.
+
+Description: ${description}
+App base URL: ${baseUrl}
+
+Rules:
+- Use ONLY these step types: Navigate to <path>, Click: <visible text or aria-label>, Fill <field label>: <value>, Assert: <what should be visible/true>, Screenshot: <name>
+- Keep each assertion specific and observable (not vague)
+- Navigate before clicking or asserting on a new page
+- Use realistic user flows
+- Include 2-4 tests covering the described scenario
+- Do NOT wrap output in markdown code blocks
+
+Output ONLY valid .qa.md content starting with the frontmatter block:
+
+---
+suite: Suite Name
+base_url: ${baseUrl}
+---
+
+## Test: Test Name
+priority: medium
+
+- Navigate to /
+`;
+
+  const text = await callAi({ userPrompt: prompt, tier: 'sonnet', maxTokens: 4096 });
+  const content = parseGeneratorResponse(text);
   writeFileSync(outputPath, content, 'utf-8');
 }

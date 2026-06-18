@@ -144,16 +144,155 @@ sequenceDiagram
 
 ---
 
-## AI provider: current state & future direction
+## AI provider: pluggable
 
-> **Today qa-runner runs Claude locally.** By default — when no `ANTHROPIC_API_KEY` is set — it shells out to your locally-installed **`claude` CLI (Claude Code)** as a subprocess (`src/claude-code-client.ts`) and uses your existing local Claude Code authentication. If `ANTHROPIC_API_KEY` **is** set, it instead calls the hosted **Anthropic SDK** (`@anthropic-ai/sdk`) directly (`src/anthropic-client.ts`). Both paths sit behind a single function, `callClaudeApi()`.
+qa-runner talks to the model through a small pluggable interface (`AiProvider` in
+`src/ai/types.ts`) — the same way `IBrowserEngine` makes the browser swappable. Every call
+site funnels through one facade (`callAi` / `callClaudeApi` in `src/ai/provider.js`), so the
+vendor is configurable without touching the orchestrator. Pick a provider with `--provider`,
+the `QA_RUNNER_PROVIDER` env var, or the companion UI Settings page (persists to
+`~/.qa-runner/config.json`). **The default is `copilot`** — the no-key path most teams already have.
 
-**This dual setup is intentionally a stopgap.** It exists so the tool works whether or not you have an API key, but it has rough edges:
+| Provider | id | Auth | Notes |
+| --- | --- | --- | --- |
+| **GitHub Copilot CLI** | `copilot` *(default)* | *none* — uses your local Copilot login | Drives the official `copilot` CLI non-interactively (prompt piped to `copilot -s --model …`). No API key; pick any model your Copilot plan exposes (`copilot help`). |
+| **Anthropic API** | `anthropic` | `ANTHROPIC_API_KEY` | Hosted Claude SDK. Fastest; reports token usage. Falls back to the local `claude` CLI when no key is set. |
+| **OpenAI-compatible** | `openai` | `OPENAI_API_KEY` (+ optional `OPENAI_BASE_URL`) | Any OpenAI-compatible endpoint — OpenAI, Azure OpenAI, GitHub Models, or a local model. |
+| **Claude Code CLI** | `claude-code` | *none* — uses your local Claude Code login | Drives the local `claude` CLI subprocess. |
 
-- The local `claude` CLI path launches the subprocess with `--tools ""` (no tools available), so the local agent cannot run commands or touch files even though it is fed untrusted page content — it can only return a text/vision answer. (Earlier versions used `--dangerously-skip-permissions`; that has been removed.) An API key is still the cleaner, fully-isolated path.
-- The local path is also less reliable than the API for structured (JSON) output, since it drives a full agent rather than a single model call.
+```bash
+qa-runner run --provider openai .          # OpenAI key path
+qa-runner run --provider copilot .         # no key — your local Copilot CLI
+```
 
-**Planned direction:** consolidate onto a single, explicit **API-key-based path**, then generalise `callClaudeApi()` into a **pluggable AI-provider interface** (`AIProvider`) so the model/vendor (Anthropic, a local model, or another provider) becomes configurable — the same way `IBrowserEngine` already makes the browser swappable. Until then, **set `ANTHROPIC_API_KEY`** for reliable, production-grade runs.
+**Notes & caveats.** CLI providers (`copilot`, `claude-code`) report no token counts (the CLIs
+don't expose them) and spawn one process per call. Screenshot-based checks (`--visual`, failure
+diagnosis, self-heal, generation) need a vision-capable model; text/snapshot checks work on any
+model. The local `claude` path runs with `--tools ""` and the `copilot` path with
+`--deny-tool 'shell,write' --no-ask-user`, so neither local agent can run commands or touch
+files even when fed untrusted page content — they only return a text/vision answer.
+
+### ⭐ Using qa-runner with GitHub Copilot (no API key)
+
+This is the smoothest path if your team already has Copilot: **no API key, no billing setup** —
+qa-runner reuses the GitHub Copilot CLI you're already signed in to. Here's the end-to-end in a
+consuming app (e.g. your web project):
+
+**1. Install & sign in to the GitHub Copilot CLI** (one-time, per machine)
+
+```bash
+npm install -g @github/copilot      # installs the `copilot` binary
+copilot                             # launch once and complete the GitHub login
+copilot help                        # (optional) lists the models your plan can use
+```
+
+Verify it's on your PATH and non-interactive mode works (pipe the prompt on stdin — don't use
+`-p`, which tokenizes multi-word prompts on Windows):
+
+```bash
+echo ping | copilot -s --model claude-sonnet-4.5
+```
+
+**2. Add qa-runner to your app**
+
+```bash
+npm install --save-dev @og1o/qa-runner
+npx qa-runner install-browsers      # one-time Chromium download
+```
+
+**3. Tell qa-runner to use Copilot** — pick any one:
+
+```bash
+# a) per-run flag
+npx qa-runner run --provider copilot
+
+# b) environment variable (good for CI)
+QA_RUNNER_PROVIDER=copilot npx qa-runner run
+
+# c) persist it once for the project/machine
+#    ~/.qa-runner/config.json
+#    { "provider": "copilot", "copilotModel": "claude-sonnet-4.5" }
+```
+
+Or open the dashboard (`npx qa-runner ui`) → **Settings** → pick **GitHub Copilot CLI (no key)**
+and optionally set a model. The choice persists to `~/.qa-runner/config.json`, and every run,
+the dashboard, and the MCP server then use Copilot.
+
+**4. Run a test**
+
+```bash
+echo '---
+suite: Smoke
+base_url: http://localhost:3000
+---
+
+## Test: Home loads
+- Navigate to /
+- Assert: page title contains "Home"
+- Screenshot: home
+' > smoke.qa.md
+
+npx qa-runner run smoke.qa.md --provider copilot
+```
+
+**Using Copilot through an AI coding agent (MCP).** If your users drive qa-runner from an agent
+(Claude Code, Cursor, etc.) via the bundled MCP server, register it once:
+
+```jsonc
+// .mcp.json (or your agent's MCP config)
+{ "mcpServers": { "qa-runner": { "command": "npx", "args": ["qa-runner", "mcp"] } } }
+```
+
+The agent can then call the `run_qa_tests` tool with `{"provider": "copilot"}` (or rely on the
+configured default), and read the `qa-runner://guide` resource for the full syntax. Because the
+MCP server shells out to the same CLI, it honors the Copilot provider with no extra setup.
+
+> **Notes for Copilot users.** Use a **vision-capable** model (`claude-sonnet-4.5`, `gpt-4o`) if
+> your tests use screenshots/visual assertions; text and snapshot assertions work on any model.
+> `copilot` must be installed and signed in on the machine that runs the tests (your dev box or
+> CI runner). This uses the official Copilot CLI as intended — no token scraping, no proxy.
+
+---
+
+## Credentials & login
+
+Logging into the site under test is uniform: **secrets are referenced from `.qa.md` only via
+`${VAR}`** (never inlined), and login is declared once in `auth:` frontmatter.
+
+**1. Put secret values in a gitignored `.qa/.env`** at your project root (or set them in the shell
+/ CI secret store). qa-runner auto-loads `.qa/.env` every run. Precedence: **shell env > `--env`
+file > `.qa/.env`**. The Companion UI can edit it under **Settings → Test credentials**.
+
+```dotenv
+# .qa/.env  (gitignored — never commit real secrets)
+QA_USERNAME=alice@example.com
+QA_PASSWORD=your-password
+```
+
+**2. Declare login in the suite frontmatter:**
+
+```yaml
+---
+suite: Account
+base_url: https://app.example.com
+auth:
+  loginUrl: https://app.example.com/login
+  username: ${QA_USERNAME}
+  password: ${QA_PASSWORD}
+---
+```
+
+qa-runner navigates to `loginUrl`, fills the username/password fields heuristically, submits, and
+**caches the authenticated session** (Playwright storageState, keyed by `loginUrl`+`username`) under
+`.qa-output/sessions/`. The session is reused across runs and auto-refreshed when it goes stale, so
+you don't pay the login cost on every run.
+
+**SSO / OTP / multi-step logins** that the heuristics can't drive: capture a session once (e.g. with
+the recorder) and point `auth.sessionFile` at the storageState file — qa-runner loads it and skips
+scripted login.
+
+> Login is Playwright-engine only. Secrets in `.qa/.env` are plaintext on your machine and
+> gitignored; in CI, provide them as real environment variables.
 
 ---
 

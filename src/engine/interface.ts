@@ -4,6 +4,7 @@ import type {
   A11yIssue,
   UISnapshot,
   PageSnapshot,
+  AuthConfig,
 } from '../types.js';
 
 export interface IBrowserEngine {
@@ -12,7 +13,15 @@ export interface IBrowserEngine {
     network?: NetworkProfile,
     headless?: boolean,
     disableCors?: boolean,
+    // Path to a Playwright storageState file to start the context authenticated
+    // (a cached or explicit Session). Ignored if the file does not exist.
+    storageStatePath?: string,
   ): Promise<void>;
+  // Performs a scripted Login for the Credential, returning true if authenticated
+  // afterward (or already authenticated via a loaded Session). See engine/auth.ts.
+  login(cred: AuthConfig, baseUrl?: string): Promise<boolean>;
+  // Persists the current authenticated browser state (storageState) to `path`.
+  saveSession(path: string): Promise<void>;
   navigate(url: string): Promise<void>;
   click(target: string): Promise<void>;
   fill(target: string, value: string): Promise<void>;
