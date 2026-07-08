@@ -9,6 +9,7 @@ import type {
   A11yIssue,
   RegressionDiff,
   AssertClass,
+  AuthError,
 } from '../types.js';
 
 interface MatrixCell {
@@ -30,6 +31,7 @@ interface SuiteResultView {
   duration: string;
   allPassed: boolean;
   results: RunReport['suites'][number]['results'];
+  authError?: AuthError;
 }
 
 interface NeedsReviewItem {
@@ -108,8 +110,9 @@ function buildViewModel(report: RunReport): ReportViewModel {
       passed,
       total: suite.results.length,
       duration: (suite.duration / 1000).toFixed(1),
-      allPassed: passed === suite.results.length,
+      allPassed: passed === suite.results.length && !suite.authError,
       results: suite.results,
+      authError: suite.authError,
     };
   });
 
@@ -148,6 +151,9 @@ function buildViewModel(report: RunReport): ReportViewModel {
     hasNeedsReview: needsReviewItems.length > 0,
   };
 }
+
+// Equality helper for conditional badges (e.g. show a phase badge only for hooks).
+Handlebars.registerHelper('eq', (a: unknown, b: unknown): boolean => a === b);
 
 export function generateHtmlReport(report: RunReport, outputPath: string): void {
   const templateDir = join(dirname(fileURLToPath(import.meta.url)), '../../templates');

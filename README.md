@@ -58,7 +58,7 @@ That's the entire test. No selectors. No code.
 - **Accessibility checks** — `axe-core` WCAG 2 A/AA scan; violations surface in the report.
 - **Visual regression** — pixel-level diffs (`pixelmatch`) against stored baselines.
 - **Network emulation** — throttle a suite to `slow-3g` or `offline`.
-- **Auth caching** — log in once, reuse the session across runs.
+- **Deterministic login + auth caching** — declare login in `auth:`; handles single-form and email-first flows, learns the landing URL, and caches the session across suites/runs. `qa-runner login` captures SSO/OTP sessions by hand.
 - **Test generation & recording** — generate a `.qa.md` from a URL, or record browser actions into one.
 - **Watch mode** — re-run on file change with a debounce for tight authoring loops.
 - **Slack / Teams alerts** — post pass/fail summaries to a webhook.
@@ -282,14 +282,43 @@ auth:
 ---
 ```
 
-qa-runner navigates to `loginUrl`, fills the username/password fields heuristically, submits, and
+qa-runner navigates to `loginUrl`, detects and fills the username/password fields, submits, and
 **caches the authenticated session** (Playwright storageState, keyed by `loginUrl`+`username`) under
-`.qa-output/sessions/`. The session is reused across runs and auto-refreshed when it goes stale, so
-you don't pay the login cost on every run.
+`.qa-output/sessions/`. Login runs **once per credential per run** — every suite sharing that
+credential reuses the cached session, and it's auto-refreshed when it goes stale, so you don't pay
+the login cost per test or per suite.
 
-**SSO / OTP / multi-step logins** that the heuristics can't drive: capture a session once (e.g. with
-the recorder) and point `auth.sessionFile` at the storageState file — qa-runner loads it and skips
-scripted login.
+Login is **deterministic** (no AI) and works on most apps with zero tuning:
+
+- **Field detection** uses an ordered cascade (`autocomplete` attributes → input types →
+  name/id/placeholder/aria → labels), so it finds the right inputs without CSS selectors.
+- **Email-first / two-step forms** (fill email → Continue → fill password) are handled automatically.
+- **Completion** is detected by racing several signals (URL change, a `successSelector`, the form
+  disappearing, cookie/storage mutation) — usually resolving in seconds.
+- **Zero-config validation:** after the first login qa-runner learns the landing URL and reuses it to
+  validate the cached session in a single navigation on later runs — no need to set `validationUrl` by
+  hand (though an explicit value still wins). For SPAs that auth in-place, set `successSelector` to an
+  element only present when logged in.
+- **On failure**, the suite is skipped and the HTML report shows exactly why: final URL, page title,
+  the on-page error text, which signals timed out, and a screenshot.
+
+**SSO / OTP / forms the heuristics can't drive:** run `qa-runner login` once to log in by hand — it
+opens a headed browser, and closing the window saves the session where the runner looks for it:
+
+```bash
+# Save a session keyed to a suite's auth: block — the next run reuses it, no scripted login:
+qa-runner login --suite src/checkout/.qa/cart.qa.md
+
+# Or save an explicit storageState file to reference via auth.sessionFile:
+qa-runner login https://app.example.com/login --output .qa/sessions/admin.json
+```
+
+`auth.sessionFile` also accepts any pre-captured Playwright storageState file directly.
+
+**Recording a login?** `qa-runner record` detects the login sequence and emits an `auth:` block (with
+`${VAR}` placeholders) instead of raw steps, writing the real secrets to `.qa/.env` — never into the
+`.qa.md`. If a suite logs in via raw fill/click steps without an `auth:` block, the parser warns you
+to convert it (raw-step logins re-login in every fresh browser context; `auth:` caches and shares it).
 
 > Login is Playwright-engine only. Secrets in `.qa/.env` are plaintext on your machine and
 > gitignored; in CI, provide them as real environment variables.
@@ -396,7 +425,8 @@ auth:
   username: ${QA_USERNAME}            # ${VARS} expand from the environment
   password: ${QA_PASSWORD}
   loginUrl: /login
-  cookieFile: ./.cache/auth.json
+  # optional: successSelector for SPA logins; sessionFile for SSO/OTP; accessToken for token auth.
+  # validationUrl is auto-learned after the first login — see "Credentials & login".
 ---
 
 ## Test: Place Order
@@ -422,8 +452,13 @@ sla: 5000ms
 | `devices` | Default device set for the suite |
 | `network` | `fast` \| `slow-3g` \| `offline` |
 | `auth.username` / `password` | Login credentials (`${VARS}` expand from env) |
-| `auth.loginUrl` | URL to submit credentials to |
-| `auth.cookieFile` | Path to the saved session cookie file |
+| `auth.loginUrl` | Login page URL; relative paths resolve against `base_url` |
+| `auth.validationUrl` | URL only reachable when logged in; **auto-learned** after the first login |
+| `auth.successSelector` | Element present only when authenticated (for SPA in-place logins) |
+| `auth.sessionFile` | Pre-captured Playwright storageState (SSO/OTP; see `qa-runner login`) |
+| `auth.accessToken` | Bearer/JWT injected directly — skips UI login (`tokenKey`, `tokenDomain` tune it) |
+
+See [Credentials & login](#credentials--login) for the full auth model.
 
 ### Per-test metadata
 
@@ -488,7 +523,10 @@ Precedence: **test metadata** overrides **suite frontmatter** overrides **global
 qa-runner [run] [input]      # no input → every .qa.md in the project; a file/folder → just that
 qa-runner list [input]       # list discovered .qa.md files (add --json)
 qa-runner generate <url>     # generate a .qa.md from a URL using Claude
-qa-runner record <url>       # record browser actions into a .qa.md
+qa-runner record <url>       # record browser actions into a .qa.md (login → auth: block)
+qa-runner login [url]        # log in by hand once; save the session for future runs
+                             #   --suite <path>  key it to a suite's auth: block
+                             #   --output <path> save a storageState for auth.sessionFile
 ```
 
 Exit code `0` = all passed, `1` = one or more failed.
@@ -636,8 +674,9 @@ src/
   parser/                — .qa.md file + .qa/ folder parsing
   engine/                — IBrowserEngine contract + Playwright/Chrome impls
   orchestrator/          — per-step interpretation, AI eval, self-healing
-  features/              — generator, recorder, regression-differ, auth-cache,
-                           notifier, watch-mode
+  features/              — generator, recorder, recorded-login, login-capture,
+                           regression-differ, notifier, watch-mode
+  engine/auth.ts         — deterministic scripted login + session cache/metadata
   reporter/              — HTML / JSON / Markdown report generation
 devices/                 — device profile definitions
 templates/               — Handlebars HTML report template

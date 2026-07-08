@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { writeFileSync, mkdirSync, rmSync } from 'fs';
 import { join } from 'path';
 import { parseMarkdownFile, parseStep } from '../src/parser/md-parser.js';
@@ -67,9 +67,16 @@ describe('parseStep', () => {
     expect(step.target).toBe('page title contains "Home"');
   });
 
-  it('parses check as assert alias', () => {
-    const step = parseStep('- Check: cart badge shows 1');
+  it('parses verify as assert alias', () => {
+    const step = parseStep('- Verify: cart badge shows 1');
     expect(step.type).toBe('assert');
+  });
+
+  it('treats Check as a checkbox action (no longer an assert alias)', () => {
+    const step = parseStep('- Check: "Remember me"');
+    expect(step.type).toBe('check');
+    // Quotes are preserved on the target; the engine strips them at resolve time.
+    expect(step.target).toBe('"Remember me"');
   });
 
   it('parses screenshot step', () => {
@@ -293,6 +300,187 @@ describe('parser robustness', () => {
 });
 
 // ---------------------------------------------------------------------------
+// step modifiers — the trailing [key=value, flag] suffix
+// ---------------------------------------------------------------------------
+
+describe('step modifiers', () => {
+  it('parses timeout (s and ms) and strips it from raw', () => {
+    const s1 = parseStep('- Click: Save [timeout=10s]');
+    expect(s1.target).toBe('Save');
+    expect(s1.raw).toBe('Click: Save');
+    expect(s1.modifiers?.timeoutMs).toBe(10000);
+
+    const s2 = parseStep('- Click: Save [timeout=500ms]');
+    expect(s2.modifiers?.timeoutMs).toBe(500);
+  });
+
+  it('parses nth, within, soft, optional, tab, frame', () => {
+    const s = parseStep('- Click: Add to cart [nth=2, within=header, soft, optional, tab=2]');
+    expect(s.target).toBe('Add to cart');
+    expect(s.modifiers).toMatchObject({
+      nth: 2,
+      within: 'header',
+      soft: true,
+      optional: true,
+      tab: 2,
+    });
+
+    const f = parseStep('- Fill: Card with 4111 [frame="checkout"]');
+    expect(f.modifiers?.frame).toBe('checkout');
+  });
+
+  it('parses the dialog modifier including a prompt value', () => {
+    expect(parseStep('- Click: Delete [dialog=accept]').modifiers?.dialog).toEqual({
+      action: 'accept',
+    });
+    expect(parseStep('- Click: Delete [dialog=dismiss]').modifiers?.dialog).toEqual({
+      action: 'dismiss',
+    });
+    expect(parseStep('- Click: Rename [dialog=accept:"New name"]').modifiers?.dialog).toEqual({
+      action: 'accept',
+      promptText: 'New name',
+    });
+  });
+
+  it('keeps step.raw clean so the classifier key is identical with or without a modifier', () => {
+    const withMod = parseStep('- Assert: banner shows "Saved" [soft]');
+    const without = parseStep('- Assert: banner shows "Saved"');
+    expect(withMod.raw).toBe(without.raw);
+    expect(withMod.modifiers?.soft).toBe(true);
+    expect(without.modifiers).toBeUndefined();
+  });
+
+  it('does not mis-strip a CSS target that ends in ]', () => {
+    const s = parseStep('- Click: [data-testid="submit"]');
+    expect(s.target).toBe('[data-testid="submit"]');
+    expect(s.modifiers).toBeUndefined();
+  });
+
+  it('throws on an unrecognized modifier once the suffix is committed', () => {
+    expect(() => parseStep('- Click: Save [timeout=10s, timout=5s]')).toThrow(/unrecognized/i);
+    expect(() => parseStep('- Click: Save [soft, sofft]')).toThrow(/unrecognized/i);
+  });
+
+  it('expands ${ENV} in string modifiers but not numeric ones', () => {
+    process.env.QA_SCOPE = 'main';
+    const s = parseStep('- Click: Save [within=${QA_SCOPE}, timeout=2s]');
+    expect(s.modifiers?.within).toBe('main');
+    expect(s.modifiers?.timeoutMs).toBe(2000);
+    delete process.env.QA_SCOPE;
+  });
+});
+
+// ---------------------------------------------------------------------------
+// new verbs
+// ---------------------------------------------------------------------------
+
+describe('new verbs', () => {
+  it('parses uncheck, clear, focus, blur', () => {
+    expect(parseStep('- Uncheck: Subscribe').type).toBe('uncheck');
+    expect(parseStep('- Clear: Search').type).toBe('clear');
+    expect(parseStep('- Focus: Email').type).toBe('focus');
+    expect(parseStep('- Blur').type).toBe('blur');
+  });
+
+  it('parses double-click and right-click before generic click', () => {
+    expect(parseStep('- Double-click: row 3').type).toBe('double-click');
+    expect(parseStep('- Double click: row 3').type).toBe('double-click');
+    expect(parseStep('- Right-click: row 3').type).toBe('right-click');
+  });
+
+  it('parses upload with and without a target', () => {
+    const withTarget = parseStep('- Upload: avatar.png to "Photo"');
+    expect(withTarget.type).toBe('upload');
+    expect(withTarget.value).toBe('avatar.png');
+    expect(withTarget.target).toBe('"Photo"');
+
+    const fileOnly = parseStep('- Upload: avatar.png');
+    expect(fileOnly.type).toBe('upload');
+    expect(fileOnly.value).toBe('avatar.png');
+    expect(fileOnly.target).toBeUndefined();
+  });
+
+  it('parses resize to WxH', () => {
+    const s = parseStep('- Resize to 1280x800');
+    expect(s.type).toBe('resize');
+    expect(s.value).toBe('1280x800');
+  });
+
+  it('parses no-argument verbs without capturing a target', () => {
+    for (const [line, type] of [
+      ['- Reload', 'reload'],
+      ['- Go back', 'back'],
+      ['- Forward', 'forward'],
+      ['- Accept dialog', 'accept-dialog'],
+      ['- Dismiss dialog', 'dismiss-dialog'],
+    ] as const) {
+      const s = parseStep(line);
+      expect(s.type).toBe(type);
+      expect(s.target).toBeUndefined();
+    }
+  });
+
+  it('does not treat "Back to home" as the back verb', () => {
+    // "Back" as a verb is no-arg; a label like this should not be captured as back.
+    expect(parseStep('- Back to home').type).not.toBe('back');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// includes + setup/teardown
+// ---------------------------------------------------------------------------
+
+describe('includes and setup/teardown', () => {
+  beforeEach(() => {
+    mkdirSync(join(TMP, '.qa', '_shared'), { recursive: true });
+  });
+
+  it('inlines a _shared snippet at the include site, in order', () => {
+    writeFileSync(
+      join(TMP, '.qa', '_shared', 'login.qa.md'),
+      `- Navigate to /login\n- Fill: Email with a@b.com\n- Click: Sign in\n`,
+    );
+    writeFileSync(
+      join(TMP, '.qa', 'checkout.qa.md'),
+      `---\nsuite: Checkout\n---\n\n## Test: Buy\n\n- Include: login\n- Navigate to /cart\n`,
+    );
+    const suite = parseMarkdownFile(join(TMP, '.qa', 'checkout.qa.md'), 'root');
+    const verbs = suite.tests[0].steps.map((s) => s.type);
+    expect(verbs).toEqual(['navigate', 'fill', 'click', 'navigate']);
+  });
+
+  it('throws on an include cycle', () => {
+    writeFileSync(join(TMP, '.qa', '_shared', 'a.qa.md'), `- Include: b\n`);
+    writeFileSync(join(TMP, '.qa', '_shared', 'b.qa.md'), `- Include: a\n`);
+    writeFileSync(
+      join(TMP, '.qa', 'cyc.qa.md'),
+      `---\nsuite: S\n---\n\n## Test: T\n\n- Include: a\n`,
+    );
+    expect(() => parseMarkdownFile(join(TMP, '.qa', 'cyc.qa.md'), 'root')).toThrow(/cycle/i);
+  });
+
+  it('throws when an included snippet is missing', () => {
+    writeFileSync(
+      join(TMP, '.qa', 'miss.qa.md'),
+      `---\nsuite: S\n---\n\n## Test: T\n\n- Include: nope\n`,
+    );
+    expect(() => parseMarkdownFile(join(TMP, '.qa', 'miss.qa.md'), 'root')).toThrow(/not found/i);
+  });
+
+  it('parses ## Setup and ## Teardown onto the suite, excluded from tests, with Include support', () => {
+    writeFileSync(join(TMP, '.qa', '_shared', 'login.qa.md'), `- Navigate to /login\n- Click: Sign in\n`);
+    writeFileSync(
+      join(TMP, '.qa', 'st.qa.md'),
+      `---\nsuite: S\n---\n\n## Setup\n\n- Include: login\n\n## Test: T\n\n- Navigate to /\n\n## Teardown\n\n- Click: Logout\n`,
+    );
+    const suite = parseMarkdownFile(join(TMP, '.qa', 'st.qa.md'), 'root');
+    expect(suite.tests).toHaveLength(1);
+    expect(suite.setup?.map((s) => s.type)).toEqual(['navigate', 'click']);
+    expect(suite.teardown?.map((s) => s.type)).toEqual(['click']);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // resolveInput — single file
 // ---------------------------------------------------------------------------
 
@@ -411,5 +599,66 @@ describe('resolveInput — project-wide discovery', () => {
     const { suites } = resolveInput(join(TMP, 'src', 'checkout'));
     expect(suites).toHaveLength(1);
     expect(suites[0].group).toBe('');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// raw-login-steps warning
+// ---------------------------------------------------------------------------
+
+describe('parseMarkdownFile — raw login steps warning', () => {
+  const LOGIN_STEPS_MD = `---
+suite: S
+base_url: https://example.com
+---
+
+## Test: Login
+priority: medium
+
+- Navigate to /auth-login
+- Fill Enter your email: user@example.com
+- Fill Enter your password: secret
+- Click: Sign in
+`;
+
+  beforeEach(() => {
+    mkdirSync(TMP, { recursive: true });
+  });
+
+  afterEach(() => {
+    rmSync(TMP, { recursive: true, force: true });
+  });
+
+  it('warns when a test logs in via raw steps and the suite has no auth: block', () => {
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    writeFileSync(join(TMP, 'raw-login.qa.md'), LOGIN_STEPS_MD);
+    parseMarkdownFile(join(TMP, 'raw-login.qa.md'), 'root');
+    const output = spy.mock.calls.map((c) => String(c[0])).join('');
+    expect(output).toContain('appears to log in via raw steps');
+    expect(output).toContain('auth:');
+    spy.mockRestore();
+  });
+
+  it('does not warn when the suite declares an auth: block', () => {
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const withAuth = LOGIN_STEPS_MD.replace(
+      'base_url: https://example.com',
+      'base_url: https://example.com\nauth:\n  loginUrl: https://example.com/auth-login\n  username: u\n  password: p',
+    );
+    writeFileSync(join(TMP, 'with-auth.qa.md'), withAuth);
+    parseMarkdownFile(join(TMP, 'with-auth.qa.md'), 'root');
+    const output = spy.mock.calls.map((c) => String(c[0])).join('');
+    expect(output).not.toContain('appears to log in via raw steps');
+    spy.mockRestore();
+  });
+
+  it('does not warn on ordinary fills that merely mention a user', () => {
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const noLogin = `---\nsuite: S\n---\n\n## Test: Search\n\n- Fill Search users: bob\n- Click: Go\n`;
+    writeFileSync(join(TMP, 'search.qa.md'), noLogin);
+    parseMarkdownFile(join(TMP, 'search.qa.md'), 'root');
+    const output = spy.mock.calls.map((c) => String(c[0])).join('');
+    expect(output).not.toContain('appears to log in via raw steps');
+    spy.mockRestore();
   });
 });

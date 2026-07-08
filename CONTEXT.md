@@ -42,6 +42,30 @@ The cached, enriched capture of page state (ARIA tree + curated element layer) u
 **Step**:
 One bullet line of a test (`Navigate`, `Click`, `Assert`, …) parsed into a typed action.
 
+**Step modifier**:
+The trailing `[key=value, flag, …]` suffix on a Step that tunes how it runs —
+`timeout`, `nth`, `within`, `soft`, `optional`, plus per-step `dialog`/`tab`/`frame`. Parsed by
+one regex and **stripped from `step.raw`**, so a modified assert shares its Classifier
+classification with the bare form. _Avoid_: putting control flow in the natural-language target.
+
+**Soft assertion**:
+An assert carrying `[soft]`: on failure the Test is marked failed but execution **continues**,
+so one run can surface several failures. Contrast **Optional step**.
+
+**Optional step**:
+A Step carrying `[optional]`: its failure is best-effort and **not counted** against the Test
+(e.g. dismissing a cookie banner that may not appear). Contrast **Soft assertion**.
+
+**Include**:
+A parse-time directive (`- Include: <name>`) that inlines the Steps of a `_shared/<name>.qa.md`
+snippet at the call site. Resolved nearest-`_shared`-then-root (mirrors **Test discovery**),
+cycle- and depth-guarded; no parameters — variation comes from `${VAR}`.
+
+**Setup / Teardown**:
+`## Setup` / `## Teardown` blocks whose Steps run before / after **each** Test in a Suite.
+Setup failure fails the Test and skips its body; Teardown always runs best-effort and never
+changes the verdict. Distinct from **Login**, which is once-per-Suite pre-suite setup.
+
 **Suite**:
 One `.qa.md` file: frontmatter config plus its tests.
 
@@ -103,14 +127,18 @@ A sensitive value (password, token) referenced inside a Suite only via `${VAR}`,
 _Avoid_: putting a real secret literal in a `.qa.md`.
 
 **Credential**:
-The `auth:` config on a Suite describing how to authenticate to the site under test: a `loginUrl` plus `${VAR}` `username`/`password`, or an explicit `sessionFile`.
+The `auth:` config on a Suite describing how to authenticate to the site under test: a `loginUrl` plus `${VAR}` `username`/`password`, or an explicit `sessionFile`. A Session for
+flows no script can drive (SSO, OTP) is captured by hand via `qa-runner login`.
 
 **Login**:
-The scripted flow that authenticates using a Credential — navigate to `loginUrl`, fill the username/password fields, submit. It runs once as setup before a Suite's Tests.
-_Avoid_: calling it a Step (Login is pre-suite setup, not a test Step).
+The deterministic scripted flow that authenticates using a Credential — navigate to `loginUrl`, classify the form, fill username/password (including email-first two-step flows), submit, and confirm via racing completion signals. It runs once per unique Credential per Run, before any Tests.
+_Avoid_: calling it a Step (Login is pre-suite setup, not a test Step). _Avoid_: AI in the login path (Login is deterministic by decision — see ADR-0010).
 
 **Session**:
-The cached authenticated browser state (Playwright storageState) produced by a Login, reused across Runs and keyed by Credential identity (`loginUrl`+`username`); refreshed when it goes stale (a login form reappears).
+The cached authenticated browser state (Playwright storageState) produced by a Login, reused across Runs and keyed by Credential identity (`loginUrl`+`username`); refreshed when it goes stale. Carries a metadata sidecar recording the learned **Landing URL**.
+
+**Landing URL**:
+The URL the app settles on after a successful Login, learned automatically and stored in the Session's metadata sidecar; used as an automatic `validationUrl` so a seeded Session is validated in one navigation. An explicitly configured `validationUrl` wins over it.
 
 ## Relationships
 
@@ -152,3 +180,12 @@ The cached authenticated browser state (Playwright storageState) produced by a L
   were passed ad-hoc — resolved into the **Credential** / **Login** / **Session** model;
   secrets standardized on `${VAR}` + a gitignored `.qa/.env`; `cookieFile` replaced by
   `sessionFile` (Playwright storageState) (2026-06-18, ADR-0007).
+- `Check` was an alias for `Assert`, but a checkbox action verb was needed — resolved:
+  **`Check`/`Uncheck` are checkbox actions**; `Assert`/`Verify` remain the assert verbs.
+  `Check:` assertions must migrate to `Assert:`/`Verify:` (2026-06-19, ADR-0008).
+- Recorded sessions wrote login as ordinary Steps, bypassing the Credential/Session model
+  (no caching — a fresh UI login in every incognito context) — resolved: the recorder
+  detects a login sequence and emits an `auth:` block with `${VAR}` secrets routed to
+  `.qa/.env`; the Parser warns on raw login steps without `auth:`. Login itself stays
+  deterministic (no AI), hardened with field cascades, email-first support, racing
+  completion signals, and a learned **Landing URL** (2026-07-03, ADR-0010).

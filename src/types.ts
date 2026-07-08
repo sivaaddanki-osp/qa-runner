@@ -16,6 +16,20 @@ export type StepType =
   | 'scroll'
   | 'select'
   | 'press'
+  | 'check'
+  | 'uncheck'
+  | 'clear'
+  | 'double-click'
+  | 'right-click'
+  | 'upload'
+  | 'reload'
+  | 'back'
+  | 'forward'
+  | 'focus'
+  | 'blur'
+  | 'resize'
+  | 'accept-dialog'
+  | 'dismiss-dialog'
   | 'unknown';
 
 export type TestStatus = 'pass' | 'fail' | 'skip';
@@ -38,6 +52,64 @@ export interface AuthConfig {
   // of a scripted login — the escape hatch for SSO/OTP/multi-step flows. When set,
   // qa-runner skips scripted login and loads this session as-is.
   sessionFile?: string;
+  // CSS selector that is only visible in the authenticated app (e.g. "#dashboard", "[data-testid='user-avatar']").
+  // When set, post-submit detection waits for this selector before falling back to networkidle.
+  successSelector?: string;
+  // A protected URL to hit before attempting UI login. If the browser lands there without
+  // being redirected, the loaded session is still valid and UI login is skipped entirely.
+  validationUrl?: string;
+  // Bearer token / JWT to inject directly into the browser context — skips UI login entirely.
+  // Injected as: localStorage[tokenKey], Authorization header, and optionally a cookie (tokenDomain required).
+  accessToken?: string;
+  // localStorage key and cookie name used for token injection. Default: 'authToken'.
+  tokenKey?: string;
+  // Domain for cookie injection (e.g. 'app.example.com'). Required to set a cookie; omit if not needed.
+  tokenDomain?: string;
+  // Number of scripted login attempts before giving up (default: 3). Each retry waits 2s/4s/8s.
+  loginRetries?: number;
+  // Per-attempt timeout for post-submit completion detection in ms (default: 25000).
+  loginTimeout?: number;
+}
+
+// Which concurrent completion signal confirmed a scripted login (see performLogin).
+export type LoginSignalKind =
+  | 'url-departure'
+  | 'success-selector'
+  | 'form-gone'
+  | 'storage-mutation'
+  | 'validated-session'
+  | 'token-injection'
+  | 'manual-capture';
+
+// Everything captured when a scripted login finally fails, threaded into the
+// suite-skip entry of the HTML report so the failure is diagnosable.
+export interface LoginDiagnostics {
+  message: string;
+  finalUrl?: string;
+  pageTitle?: string;
+  // First visible error-ish text on the page ([role=alert], [class*=error]), capped.
+  visibleErrorText?: string;
+  // Race arms that never fired within the completion budget.
+  timedOutSignals?: string[];
+  attempts?: number;
+  screenshotPath?: string;
+}
+
+export type LoginOutcome =
+  | { ok: true; landingUrl: string; signal: LoginSignalKind }
+  | { ok: false; diagnostics: LoginDiagnostics };
+
+// Sidecar persisted next to a cached Session (.qa-output/sessions/<id>.meta.json).
+// `landingUrl` is the learned post-login URL, used as an automatic validationUrl
+// on later runs so a seeded session is validated in one navigation.
+export interface SessionMeta {
+  version: 1;
+  credentialId: string;
+  loginUrl?: string;
+  landingUrl: string;
+  lastLoginAt: string;
+  lastLoginDurationMs: number;
+  signal: LoginSignalKind;
 }
 
 export interface SuiteConfig {
@@ -57,12 +129,45 @@ export interface GlobalConfig {
   tags?: string[];
 }
 
+// How a native browser dialog (alert/confirm/prompt) provoked by a step should be
+// handled. `promptText` is the value typed into a prompt() when accepting.
+export interface DialogModifier {
+  action: 'accept' | 'dismiss';
+  promptText?: string;
+}
+
+// The `[key=value, flag, ...]` suffix parsed off a step line. The suffix is stripped
+// from `TestStep.raw` so the assertion classifier keys on the clean assertion text
+// (a `[soft]`-suffixed assert shares a classification with its bare form).
+export interface StepModifiers {
+  timeoutMs?: number; // timeout=Ns|Nms, normalized to ms
+  nth?: number; // 1-based as authored; the engine applies .nth(n-1)
+  within?: string; // container scope; resolved at act time
+  soft?: boolean; // assertion fails the test but execution continues
+  optional?: boolean; // step failure is not counted against the test
+  dialog?: DialogModifier; // arm a one-shot dialog handler before the action
+  tab?: number; // 1-based page index in the browser context
+  frame?: string; // iframe name / url / title fragment
+}
+
+// The subset of modifiers the browser engine needs to resolve and act on an element.
+// Primitives only (no Playwright types) so IBrowserEngine stays engine-agnostic; the
+// engine resolves `tab`/`frame` to a concrete Page/Frame internally.
+export interface StepActOptions {
+  timeoutMs?: number;
+  nth?: number;
+  within?: string;
+  tab?: number;
+  frame?: string;
+}
+
 export interface TestStep {
   raw: string;
   type: StepType;
   target?: string;
   value?: string;
   screenshotName?: string;
+  modifiers?: StepModifiers;
 }
 
 export interface TestCase {
@@ -83,6 +188,9 @@ export interface TestSuite {
   filePath: string;
   config: SuiteConfig;
   tests: TestCase[];
+  // Steps run before/after EACH test in the suite (## Setup / ## Teardown blocks).
+  setup?: TestStep[];
+  teardown?: TestStep[];
 }
 
 export interface UISnapshot {
@@ -176,6 +284,12 @@ export interface StepResult {
   // det-fail, the step stays failed and is flagged for human review instead.
   needsReview?: boolean;
   secondOpinion?: string;
+  // A soft/optional fail is shown red at the step level but excluded from the test
+  // verdict (soft: collect-and-continue; optional: best-effort, never counted).
+  soft?: boolean;
+  optional?: boolean;
+  // Which lifecycle phase produced this step. Teardown steps never affect the verdict.
+  phase?: 'setup' | 'test' | 'teardown';
 }
 
 export interface TestResult {
@@ -214,6 +328,15 @@ export interface RegressionDiff {
   diffPixels: number;
 }
 
+export interface AuthError {
+  message: string;
+  screenshotPath?: string;
+  finalUrl?: string;
+  pageTitle?: string;
+  errorText?: string;
+  timedOutSignals?: string[];
+}
+
 export interface SuiteResult {
   suite: TestSuite;
   results: TestResult[];
@@ -222,6 +345,8 @@ export interface SuiteResult {
   failed: number;
   skipped: number;
   duration: number;
+  // Present when the pre-flight Login failed — distinct from individual test failures.
+  authError?: AuthError;
 }
 
 export interface RunReport {

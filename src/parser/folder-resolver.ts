@@ -152,9 +152,19 @@ export function resolveInput(
     files = discoverQaFiles(input);
   }
 
-  const suites = files.map((filePath) =>
-    parseMarkdownFile(filePath, groupForFile(scanRoot, filePath)),
-  );
+  // Degrade-with-warning: a parse error in one file (e.g. a bad Include or a malformed
+  // modifier) must not abort discovery of the rest. The error is surfaced loudly.
+  const suites = files
+    .map((filePath): TestSuite | null => {
+      try {
+        return parseMarkdownFile(filePath, groupForFile(scanRoot, filePath));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`[parser] ${basename(filePath)}: ${msg} — skipping file\n`);
+        return null;
+      }
+    })
+    .filter((s): s is TestSuite => s !== null);
 
   const filtered = groupFilter
     ? suites.filter((s) =>

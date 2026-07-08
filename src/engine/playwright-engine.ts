@@ -6,11 +6,12 @@ import {
   type Browser,
   type BrowserContext,
   type Page,
+  type Frame,
   type Locator,
   type BrowserContextOptions,
 } from 'playwright-core';
 import type { IBrowserEngine } from './interface.js';
-import { performLogin } from './auth.js';
+import { performLoginWithRetry } from './auth.js';
 import type {
   DeviceProfile,
   NetworkProfile,
@@ -19,7 +20,36 @@ import type {
   PageSnapshot,
   SnapshotElement,
   AuthConfig,
+  LoginOutcome,
+  StepActOptions,
+  DialogModifier,
 } from '../types.js';
+
+// A locator factory root. Page, Frame, and Locator all expose the same getBy*/locator
+// methods, so the element-builder functions work unchanged whether the root is the
+// whole page, an iframe (frame= modifier), or a scoped container (within= modifier).
+type LocatorRoot = Page | Frame | Locator;
+
+// Default action timeout (click/fill/etc.). Overridable per step via the timeout modifier.
+const DEFAULT_ACTION_TIMEOUT_MS = 5000;
+const DEFAULT_VISIBLE_RACE_TIMEOUT_MS = 4000;
+
+// scope word → ARIA landmark role for the `within=` container cascade. Typed against
+// getByRole's first parameter so no cast is needed.
+const LANDMARK_ROLES: Record<string, Parameters<Page['getByRole']>[0]> = {
+  header: 'banner',
+  banner: 'banner',
+  nav: 'navigation',
+  navigation: 'navigation',
+  main: 'main',
+  footer: 'contentinfo',
+  contentinfo: 'contentinfo',
+  sidebar: 'complementary',
+  aside: 'complementary',
+  complementary: 'complementary',
+  dialog: 'dialog',
+  modal: 'dialog',
+};
 
 const requireModule = createRequire(import.meta.url);
 
@@ -80,13 +110,13 @@ function buildCandidates(raw: string): string[] {
   return out;
 }
 
-function buildClickableLocators(page: Page, raw: string): Locator[] {
+function buildClickableLocators(root: LocatorRoot, raw: string): Locator[] {
   const target = stripQuotes(raw);
   const candidates = buildCandidates(raw);
   const list: Locator[] = [];
 
   if (looksLikeCssSelector(target)) {
-    list.push(page.locator(target));
+    list.push(root.locator(target));
   }
 
   const clickRoles = [
@@ -105,30 +135,30 @@ function buildClickableLocators(page: Page, raw: string): Locator[] {
     const re = new RegExp(escapeRegex(c), 'i');
     const attr = escapeAttr(c);
 
-    list.push(page.getByTestId(c));
-    for (const r of clickRoles) list.push(page.getByRole(r, { name: re }));
-    list.push(page.getByLabel(re));
-    list.push(page.getByAltText(re));
-    list.push(page.getByTitle(re));
-    list.push(page.getByText(c, { exact: true }));
-    list.push(page.getByText(re));
+    list.push(root.getByTestId(c));
+    for (const r of clickRoles) list.push(root.getByRole(r, { name: re }));
+    list.push(root.getByLabel(re));
+    list.push(root.getByAltText(re));
+    list.push(root.getByTitle(re));
+    list.push(root.getByText(c, { exact: true }));
+    list.push(root.getByText(re));
 
-    list.push(page.locator(`[aria-label*="${attr}" i]`));
-    list.push(page.locator(`[data-testid*="${attr}" i]`));
-    list.push(page.locator(`[data-test*="${attr}" i]`));
-    list.push(page.locator(`[title*="${attr}" i]`));
-    list.push(page.locator(`a[href*="${attr}" i]`));
+    list.push(root.locator(`[aria-label*="${attr}" i]`));
+    list.push(root.locator(`[data-testid*="${attr}" i]`));
+    list.push(root.locator(`[data-test*="${attr}" i]`));
+    list.push(root.locator(`[title*="${attr}" i]`));
+    list.push(root.locator(`a[href*="${attr}" i]`));
 
     // Common test-id conventions
-    list.push(page.locator(`[data-cy*="${attr}" i]`));
-    list.push(page.locator(`[data-qa*="${attr}" i]`));
-    list.push(page.locator(`[data-e2e*="${attr}" i]`));
-    list.push(page.locator(`[name*="${attr}" i]`));
+    list.push(root.locator(`[data-cy*="${attr}" i]`));
+    list.push(root.locator(`[data-qa*="${attr}" i]`));
+    list.push(root.locator(`[data-e2e*="${attr}" i]`));
+    list.push(root.locator(`[name*="${attr}" i]`));
 
     // Broadest catch-all: any interactive element whose visible text contains the label.
     // Placed last so precise role/attribute matches take priority in Phase 1.
     list.push(
-      page
+      root
         .locator(
           'button, a, [role="button"], [role="link"], input[type="submit"], input[type="button"], label',
         )
@@ -143,26 +173,26 @@ function buildClickableLocators(page: Page, raw: string): Locator[] {
       primaryCandidate,
     )
   ) {
-    list.push(page.locator('button[type="submit"]'));
-    list.push(page.locator('input[type="submit"]'));
+    list.push(root.locator('button[type="submit"]'));
+    list.push(root.locator('input[type="submit"]'));
   }
 
   return list;
 }
 
-function buildScrollLocators(page: Page, raw: string): Locator[] {
+function buildScrollLocators(root: LocatorRoot, raw: string): Locator[] {
   const target = stripQuotes(raw);
   const candidates = buildCandidates(raw);
   const list: Locator[] = [];
 
   if (looksLikeCssSelector(target)) {
-    list.push(page.locator(target));
+    list.push(root.locator(target));
   }
 
   // Exact semantic tag match — handles "footer", "header", "main", "nav"
   const semanticTags = ['footer', 'header', 'main', 'nav', 'section', 'aside', 'article'];
   if (semanticTags.includes(target.toLowerCase())) {
-    list.push(page.locator(target.toLowerCase()));
+    list.push(root.locator(target.toLowerCase()));
   }
 
   for (const c of candidates) {
@@ -170,43 +200,43 @@ function buildScrollLocators(page: Page, raw: string): Locator[] {
     const attr = escapeAttr(c);
 
     // ARIA landmark roles
-    list.push(page.getByRole('region', { name: re }));
-    list.push(page.getByRole('heading', { name: re }));
-    list.push(page.getByRole('navigation', { name: re }));
-    list.push(page.getByRole('article', { name: re }));
-    list.push(page.getByRole('complementary', { name: re }));
+    list.push(root.getByRole('region', { name: re }));
+    list.push(root.getByRole('heading', { name: re }));
+    list.push(root.getByRole('navigation', { name: re }));
+    list.push(root.getByRole('article', { name: re }));
+    list.push(root.getByRole('complementary', { name: re }));
 
     // Interactive elements that may also be scroll targets
-    list.push(page.getByRole('button', { name: re }));
-    list.push(page.getByRole('link', { name: re }));
+    list.push(root.getByRole('button', { name: re }));
+    list.push(root.getByRole('link', { name: re }));
 
     // Text-based
-    list.push(page.getByText(c, { exact: true }));
-    list.push(page.getByText(re));
+    list.push(root.getByText(c, { exact: true }));
+    list.push(root.getByText(re));
 
     // Attribute-based
-    list.push(page.locator(`[aria-label*="${attr}" i]`));
-    list.push(page.locator(`[id*="${attr}" i]`));
-    list.push(page.locator(`[data-testid*="${attr}" i]`));
+    list.push(root.locator(`[aria-label*="${attr}" i]`));
+    list.push(root.locator(`[id*="${attr}" i]`));
+    list.push(root.locator(`[data-testid*="${attr}" i]`));
 
     // Structural HTML elements containing matching text
-    list.push(page.locator('footer').filter({ hasText: re }));
-    list.push(page.locator('header').filter({ hasText: re }));
-    list.push(page.locator('section').filter({ hasText: re }));
-    list.push(page.locator('main').filter({ hasText: re }));
-    list.push(page.locator('nav').filter({ hasText: re }));
+    list.push(root.locator('footer').filter({ hasText: re }));
+    list.push(root.locator('header').filter({ hasText: re }));
+    list.push(root.locator('section').filter({ hasText: re }));
+    list.push(root.locator('main').filter({ hasText: re }));
+    list.push(root.locator('nav').filter({ hasText: re }));
   }
 
   return list;
 }
 
-function buildFillableLocators(page: Page, raw: string): Locator[] {
+function buildFillableLocators(root: LocatorRoot, raw: string): Locator[] {
   const target = stripQuotes(raw);
   const candidates = buildCandidates(raw);
   const list: Locator[] = [];
 
   if (looksLikeCssSelector(target)) {
-    list.push(page.locator(target));
+    list.push(root.locator(target));
   }
 
   const fillRoles = ['textbox', 'searchbox', 'combobox', 'spinbutton'] as const;
@@ -215,41 +245,64 @@ function buildFillableLocators(page: Page, raw: string): Locator[] {
     const re = new RegExp(escapeRegex(c), 'i');
     const attr = escapeAttr(c);
 
-    list.push(page.getByLabel(re));
-    list.push(page.getByPlaceholder(re));
-    for (const r of fillRoles) list.push(page.getByRole(r, { name: re }));
-    list.push(page.getByTestId(c));
+    list.push(root.getByLabel(re));
+    list.push(root.getByPlaceholder(re));
+    for (const r of fillRoles) list.push(root.getByRole(r, { name: re }));
+    list.push(root.getByTestId(c));
 
-    list.push(page.locator(`input[name="${attr}"]`));
-    list.push(page.locator(`textarea[name="${attr}"]`));
-    list.push(page.locator(`input[id="${attr}"]`));
-    list.push(page.locator(`textarea[id="${attr}"]`));
-    list.push(page.locator(`input[aria-label*="${attr}" i]`));
-    list.push(page.locator(`textarea[aria-label*="${attr}" i]`));
-    list.push(page.locator(`input[placeholder*="${attr}" i]`));
-    list.push(page.locator(`textarea[placeholder*="${attr}" i]`));
-    list.push(page.locator(`[contenteditable="true"][aria-label*="${attr}" i]`));
+    list.push(root.locator(`input[name="${attr}"]`));
+    list.push(root.locator(`textarea[name="${attr}"]`));
+    list.push(root.locator(`input[id="${attr}"]`));
+    list.push(root.locator(`textarea[id="${attr}"]`));
+    list.push(root.locator(`input[aria-label*="${attr}" i]`));
+    list.push(root.locator(`textarea[aria-label*="${attr}" i]`));
+    list.push(root.locator(`input[placeholder*="${attr}" i]`));
+    list.push(root.locator(`textarea[placeholder*="${attr}" i]`));
+    list.push(root.locator(`[contenteditable="true"][aria-label*="${attr}" i]`));
 
     // Common test-id conventions
-    list.push(page.locator(`[data-cy*="${attr}" i]`));
-    list.push(page.locator(`[data-qa*="${attr}" i]`));
-    list.push(page.locator(`[data-e2e*="${attr}" i]`));
+    list.push(root.locator(`[data-cy*="${attr}" i]`));
+    list.push(root.locator(`[data-qa*="${attr}" i]`));
+    list.push(root.locator(`[data-e2e*="${attr}" i]`));
 
     // Typed input selectors — name / aria-label / placeholder partial match
-    list.push(page.locator(`input[type="text"][name*="${attr}" i]`));
-    list.push(page.locator(`input[type="email"][name*="${attr}" i]`));
-    list.push(page.locator(`input[type="password"][name*="${attr}" i]`));
-    list.push(page.locator(`input[type="search"][name*="${attr}" i]`));
-    list.push(page.locator(`input[type="tel"][name*="${attr}" i]`));
-    list.push(page.locator(`input[type="text"][aria-label*="${attr}" i]`));
-    list.push(page.locator(`input[type="email"][aria-label*="${attr}" i]`));
-    list.push(page.locator(`input[type="password"][aria-label*="${attr}" i]`));
-    list.push(page.locator(`input[type="search"][aria-label*="${attr}" i]`));
-    list.push(page.locator(`input[type="text"][placeholder*="${attr}" i]`));
-    list.push(page.locator(`input[type="search"][placeholder*="${attr}" i]`));
-    list.push(page.locator(`[contenteditable]:not([contenteditable="false"])[name*="${attr}" i]`));
+    list.push(root.locator(`input[type="text"][name*="${attr}" i]`));
+    list.push(root.locator(`input[type="email"][name*="${attr}" i]`));
+    list.push(root.locator(`input[type="password"][name*="${attr}" i]`));
+    list.push(root.locator(`input[type="search"][name*="${attr}" i]`));
+    list.push(root.locator(`input[type="tel"][name*="${attr}" i]`));
+    list.push(root.locator(`input[type="text"][aria-label*="${attr}" i]`));
+    list.push(root.locator(`input[type="email"][aria-label*="${attr}" i]`));
+    list.push(root.locator(`input[type="password"][aria-label*="${attr}" i]`));
+    list.push(root.locator(`input[type="search"][aria-label*="${attr}" i]`));
+    list.push(root.locator(`input[type="text"][placeholder*="${attr}" i]`));
+    list.push(root.locator(`input[type="search"][placeholder*="${attr}" i]`));
+    list.push(root.locator(`[contenteditable]:not([contenteditable="false"])[name*="${attr}" i]`));
   }
 
+  return list;
+}
+
+// File-input locators for `upload`. When no target is given, any file input matches.
+function buildFileInputLocators(root: LocatorRoot, raw: string): Locator[] {
+  const target = stripQuotes(raw);
+  const list: Locator[] = [];
+  if (!target) {
+    list.push(root.locator('input[type="file"]'));
+    return list;
+  }
+  if (looksLikeCssSelector(target)) list.push(root.locator(target));
+  for (const c of buildCandidates(raw)) {
+    const re = new RegExp(escapeRegex(c), 'i');
+    const attr = escapeAttr(c);
+    list.push(root.getByLabel(re));
+    list.push(root.getByTestId(c));
+    list.push(root.locator(`input[type="file"][name*="${attr}" i]`));
+    list.push(root.locator(`input[type="file"][id*="${attr}" i]`));
+    list.push(root.locator(`input[type="file"][aria-label*="${attr}" i]`));
+  }
+  // Fallback: the first file input on the surface.
+  list.push(root.locator('input[type="file"]'));
   return list;
 }
 
@@ -257,17 +310,24 @@ async function resolveAndAct(
   locators: Locator[],
   action: (loc: Locator) => Promise<void>,
   label: string,
+  opts?: { nth?: number; timeoutMs?: number },
 ): Promise<void> {
-  // Phase 1: all count() calls in parallel — single DOM round-trip for the whole candidate set
+  // nth=1 (default) picks .nth(0) === .first(), so the default path is unchanged.
+  const nth = opts?.nth && opts.nth > 0 ? opts.nth : 1;
+  const idx = nth - 1;
+  const raceTimeout = opts?.timeoutMs ?? DEFAULT_VISIBLE_RACE_TIMEOUT_MS;
+
+  // Phase 1: all count() calls in parallel — single DOM round-trip for the whole candidate set.
+  // A strategy must have at least `nth` matches to satisfy the requested index.
   const counts = await Promise.all(locators.map((loc) => loc.count().catch(() => 0)));
 
   let lastError: unknown;
   for (let i = 0; i < locators.length; i += 1) {
-    if ((counts[i] ?? 0) > 0) {
-      const first = locators[i].first();
-      await first.scrollIntoViewIfNeeded({ timeout: 1000 }).catch(() => {});
+    if ((counts[i] ?? 0) >= nth) {
+      const pick = locators[i].nth(idx);
+      await pick.scrollIntoViewIfNeeded({ timeout: 1000 }).catch(() => {});
       try {
-        await action(first);
+        await action(pick);
         return;
       } catch (err) {
         // Hard navigation/close errors should propagate immediately
@@ -285,9 +345,9 @@ async function resolveAndAct(
     winner = await Promise.any(
       locators.map((loc): Promise<Locator> => {
         const p = (async (): Promise<Locator> => {
-          const first = loc.first();
-          await first.waitFor({ state: 'visible', timeout: 4000 });
-          return first;
+          const pick = loc.nth(idx);
+          await pick.waitFor({ state: 'visible', timeout: raceTimeout });
+          return pick;
         })();
         p.catch(() => {});
         return p;
@@ -532,8 +592,8 @@ export class PlaywrightEngine implements IBrowserEngine {
     this.page = this.newTrackedPage(await this.context.newPage());
   }
 
-  login(cred: AuthConfig, baseUrl?: string): Promise<boolean> {
-    return performLogin(this.getPage(), cred, baseUrl);
+  async login(cred: AuthConfig, baseUrl?: string, screenshotPath?: string): Promise<LoginOutcome> {
+    return performLoginWithRetry(this.getPage(), cred, baseUrl, screenshotPath);
   }
 
   async saveSession(path: string): Promise<void> {
@@ -553,6 +613,97 @@ export class PlaywrightEngine implements IBrowserEngine {
   private getPage(): Page {
     if (!this.page) throw new Error('Engine not launched. Call launch() first.');
     return this.page;
+  }
+
+  // Resolves the Nth page (1-based) in the browser context for a `tab=` modifier.
+  private getTabPage(tab: number): Page {
+    if (!this.context) throw new Error('Engine not launched. Call launch() first.');
+    const pages = this.context.pages();
+    const p = pages[tab - 1];
+    if (!p) throw new Error(`Tab ${tab} not found — ${pages.length} tab(s) open`);
+    return p;
+  }
+
+  // Resolves an iframe by name, then url, then title fragment (for a `frame=` modifier).
+  private static async resolveFrame(page: Page, ref: string): Promise<Frame> {
+    const clean = stripQuotes(ref);
+    const needle = clean.toLowerCase();
+    const frames = page.frames();
+    const byName = frames.find(
+      (f) => f.name() === clean || f.name().toLowerCase().includes(needle),
+    );
+    if (byName) return byName;
+    const byUrl = frames.find((f) => f.url().toLowerCase().includes(needle));
+    if (byUrl) return byUrl;
+    for (const f of frames) {
+      // eslint-disable-next-line no-await-in-loop -- frame titles must be probed serially
+      const title = await f.title().catch(() => '');
+      if (title.toLowerCase().includes(needle)) return f;
+    }
+    throw new Error(`frame not found: "${ref}"`);
+  }
+
+  // Resolves the page + frame surface a step acts on (tab/frame modifiers). Stateless:
+  // nothing persists between steps.
+  private async resolveSurface(opts?: StepActOptions): Promise<{ page: Page; root: Page | Frame }> {
+    const page = opts?.tab ? this.getTabPage(opts.tab) : this.getPage();
+    if (opts?.frame) {
+      const frame = await PlaywrightEngine.resolveFrame(page, opts.frame);
+      return { page, root: frame };
+    }
+    return { page, root: page };
+  }
+
+  // Landmark-aware container resolution for a `within=` scope. Throws when the
+  // container cannot be found (the caller surfaces this as a step failure unless the
+  // step is optional).
+  private static async resolveContainer(root: Page | Frame, scope: string): Promise<Locator> {
+    const clean = stripQuotes(scope);
+    const key = clean.toLowerCase();
+    const re = new RegExp(escapeRegex(clean), 'i');
+    const attr = escapeAttr(clean);
+    const candidates: Locator[] = [];
+    const landmark = LANDMARK_ROLES[key];
+    if (landmark) candidates.push(root.getByRole(landmark));
+    if (['header', 'footer', 'main', 'nav', 'aside', 'section'].includes(key)) {
+      candidates.push(root.locator(key));
+    }
+    candidates.push(root.getByRole('region', { name: re }));
+    candidates.push(root.locator(`[aria-label*="${attr}" i]`));
+    candidates.push(root.getByTestId(clean));
+    if (looksLikeCssSelector(clean)) candidates.push(root.locator(clean));
+
+    const counts = await Promise.all(candidates.map((c) => c.count().catch(() => 0)));
+    for (let i = 0; i < candidates.length; i += 1) {
+      if ((counts[i] ?? 0) > 0) return candidates[i].first();
+    }
+    throw new Error(`within: container not found for "${scope}"`);
+  }
+
+  // The element-builder root for an action: the page/frame surface, optionally narrowed
+  // to a within= container. `page` is returned for page-level operations (scroll, waits).
+  private async actRoot(opts?: StepActOptions): Promise<{ page: Page; root: LocatorRoot }> {
+    const { page, root } = await this.resolveSurface(opts);
+    if (opts?.within) {
+      const container = await PlaywrightEngine.resolveContainer(root, opts.within);
+      return { page, root: container };
+    }
+    return { page, root };
+  }
+
+  // SPA settle: wait for a framework to render meaningful content beyond the shell.
+  // Shared by navigate and reload.
+  private static async waitForContent(page: Page): Promise<void> {
+    await page.waitForFunction(
+      () => {
+        const { body } = document;
+        if (!body) return false;
+        const spa = body.querySelector('#root, #app, [data-reactroot]');
+        if (spa) return spa.children.length > 0;
+        return body.children.length > 0 && body.innerHTML.length > 200;
+      },
+      { timeout: 10000 },
+    );
   }
 
   // Replaces a crashed page with a fresh one from the same context so subsequent
@@ -588,16 +739,7 @@ export class PlaywrightEngine implements IBrowserEngine {
       await page.goto(url, { waitUntil: 'load', timeout: 30000 });
     }
     // Wait for SPA frameworks (React/Vue/etc.) to render meaningful content beyond the shell div
-    await page.waitForFunction(
-      () => {
-        const { body } = document;
-        if (!body) return false;
-        const spa = body.querySelector('#root, #app, [data-reactroot]');
-        if (spa) return spa.children.length > 0;
-        return body.children.length > 0 && body.innerHTML.length > 200;
-      },
-      { timeout: 10000 },
-    );
+    await PlaywrightEngine.waitForContent(page);
     this.axeCoreLoaded = false;
     this.invalidateSnapshot();
     process.stdout.write(`  [navigate] landed on ${page.url()}\n`);
@@ -610,14 +752,20 @@ export class PlaywrightEngine implements IBrowserEngine {
     this.snapshotDirty = true;
   }
 
-  async click(target: string): Promise<void> {
-    const page = this.getPage();
+  // Per-step modifier slice passed to resolveAndAct (nth + timeout).
+  private static actOpts(opts?: StepActOptions): { nth?: number; timeoutMs?: number } {
+    return { nth: opts?.nth, timeoutMs: opts?.timeoutMs };
+  }
+
+  async click(target: string, opts?: StepActOptions): Promise<void> {
+    const { root } = await this.actRoot(opts);
+    const timeout = opts?.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
     this.invalidateSnapshot();
     await resolveAndAct(
-      buildClickableLocators(page, target),
+      buildClickableLocators(root, target),
       async (loc) => {
         try {
-          await loc.click({ timeout: 5000 });
+          await loc.click({ timeout });
         } catch (err) {
           // Element exists but isn't clickable (overlay, transition). Fall back to DOM click.
           await loc.evaluate((el: Element) => {
@@ -627,32 +775,170 @@ export class PlaywrightEngine implements IBrowserEngine {
         }
       },
       `click "${target}"`,
+      PlaywrightEngine.actOpts(opts),
     );
   }
 
-  async fill(target: string, value: string): Promise<void> {
-    const page = this.getPage();
+  async fill(target: string, value: string, opts?: StepActOptions): Promise<void> {
+    const { root } = await this.actRoot(opts);
     const resolved = value.replace(/\$\{(\w+)\}/g, (_, key: string) => process.env[key] ?? value);
+    const timeout = opts?.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
     this.invalidateSnapshot();
     await resolveAndAct(
-      buildFillableLocators(page, target),
-      (loc) => loc.fill(resolved, { timeout: 5000 }),
+      buildFillableLocators(root, target),
+      (loc) => loc.fill(resolved, { timeout }),
       `fill "${target}"`,
+      PlaywrightEngine.actOpts(opts),
     );
   }
 
-  async hover(target: string): Promise<void> {
-    const page = this.getPage();
+  async hover(target: string, opts?: StepActOptions): Promise<void> {
+    const { root } = await this.actRoot(opts);
+    const timeout = opts?.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
     this.invalidateSnapshot();
     await resolveAndAct(
-      buildClickableLocators(page, target),
-      (loc) => loc.hover({ timeout: 5000 }),
+      buildClickableLocators(root, target),
+      (loc) => loc.hover({ timeout }),
       `hover "${target}"`,
+      PlaywrightEngine.actOpts(opts),
     );
   }
 
-  async scroll(target?: string): Promise<void> {
+  async check(target: string, opts?: StepActOptions): Promise<void> {
+    const { root } = await this.actRoot(opts);
+    const timeout = opts?.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
+    this.invalidateSnapshot();
+    await resolveAndAct(
+      buildClickableLocators(root, target),
+      (loc) => loc.check({ timeout }),
+      `check "${target}"`,
+      PlaywrightEngine.actOpts(opts),
+    );
+  }
+
+  async uncheck(target: string, opts?: StepActOptions): Promise<void> {
+    const { root } = await this.actRoot(opts);
+    const timeout = opts?.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
+    this.invalidateSnapshot();
+    await resolveAndAct(
+      buildClickableLocators(root, target),
+      (loc) => loc.uncheck({ timeout }),
+      `uncheck "${target}"`,
+      PlaywrightEngine.actOpts(opts),
+    );
+  }
+
+  async clear(target: string, opts?: StepActOptions): Promise<void> {
+    const { root } = await this.actRoot(opts);
+    const timeout = opts?.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
+    this.invalidateSnapshot();
+    await resolveAndAct(
+      buildFillableLocators(root, target),
+      (loc) => loc.clear({ timeout }),
+      `clear "${target}"`,
+      PlaywrightEngine.actOpts(opts),
+    );
+  }
+
+  async doubleClick(target: string, opts?: StepActOptions): Promise<void> {
+    const { root } = await this.actRoot(opts);
+    const timeout = opts?.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
+    this.invalidateSnapshot();
+    await resolveAndAct(
+      buildClickableLocators(root, target),
+      (loc) => loc.dblclick({ timeout }),
+      `double-click "${target}"`,
+      PlaywrightEngine.actOpts(opts),
+    );
+  }
+
+  async rightClick(target: string, opts?: StepActOptions): Promise<void> {
+    const { root } = await this.actRoot(opts);
+    const timeout = opts?.timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
+    this.invalidateSnapshot();
+    await resolveAndAct(
+      buildClickableLocators(root, target),
+      (loc) => loc.click({ button: 'right', timeout }),
+      `right-click "${target}"`,
+      PlaywrightEngine.actOpts(opts),
+    );
+  }
+
+  async upload(target: string, files: string, opts?: StepActOptions): Promise<void> {
+    const { root } = await this.actRoot(opts);
+    const paths = files
+      .split(',')
+      .map((f) => stripQuotes(f.trim()))
+      .filter(Boolean);
+    this.invalidateSnapshot();
+    await resolveAndAct(
+      buildFileInputLocators(root, target),
+      (loc) => loc.setInputFiles(paths),
+      `upload to "${target}"`,
+      PlaywrightEngine.actOpts(opts),
+    );
+  }
+
+  async focus(target: string, opts?: StepActOptions): Promise<void> {
+    const { root } = await this.actRoot(opts);
+    this.invalidateSnapshot();
+    await resolveAndAct(
+      [...buildFillableLocators(root, target), ...buildClickableLocators(root, target)],
+      (loc) => loc.focus(),
+      `focus "${target}"`,
+      PlaywrightEngine.actOpts(opts),
+    );
+  }
+
+  async blur(target: string, opts?: StepActOptions): Promise<void> {
+    const { root } = await this.actRoot(opts);
+    this.invalidateSnapshot();
+    await resolveAndAct(
+      [...buildFillableLocators(root, target), ...buildClickableLocators(root, target)],
+      (loc) => loc.blur(),
+      `blur "${target}"`,
+      PlaywrightEngine.actOpts(opts),
+    );
+  }
+
+  async reload(): Promise<void> {
     const page = this.getPage();
+    this.invalidateSnapshot();
+    await page.reload({ waitUntil: 'load', timeout: 30000 });
+    await PlaywrightEngine.waitForContent(page);
+    this.axeCoreLoaded = false;
+  }
+
+  async back(): Promise<void> {
+    this.invalidateSnapshot();
+    await this.getPage().goBack({ waitUntil: 'load', timeout: 30000 });
+  }
+
+  async forward(): Promise<void> {
+    this.invalidateSnapshot();
+    await this.getPage().goForward({ waitUntil: 'load', timeout: 30000 });
+  }
+
+  async resize(width: number, height: number): Promise<void> {
+    // Viewport changes shift element rects/visibility, so the cached snapshot goes stale.
+    this.invalidateSnapshot();
+    await this.getPage().setViewportSize({ width, height });
+  }
+
+  armDialog(dialog: DialogModifier): void {
+    // One-shot handler armed immediately before the provoking action. page.once
+    // auto-removes after the first dialog, so no persistent state leaks.
+    this.getPage().once('dialog', (d) => {
+      if (dialog.action === 'accept') {
+        void d.accept(dialog.promptText);
+      } else {
+        void d.dismiss();
+      }
+    });
+  }
+
+  async scroll(target?: string, opts?: StepActOptions): Promise<void> {
+    const { page, root } = await this.actRoot(opts);
     // Scrolling shifts getBoundingClientRect and viewport-visibility, so element
     // rects/visibility in a cached snapshot would go stale.
     this.invalidateSnapshot();
@@ -691,35 +977,43 @@ export class PlaywrightEngine implements IBrowserEngine {
       return;
     }
     await resolveAndAct(
-      buildScrollLocators(page, target),
-      (loc) => loc.scrollIntoViewIfNeeded({ timeout: 3000 }),
+      buildScrollLocators(root, target),
+      (loc) => loc.scrollIntoViewIfNeeded({ timeout: opts?.timeoutMs ?? 3000 }),
       `scroll to "${target}"`,
+      PlaywrightEngine.actOpts(opts),
     );
   }
 
-  async select(target: string, value: string): Promise<void> {
+  async select(target: string, value: string, opts?: StepActOptions): Promise<void> {
+    const { root } = await this.actRoot(opts);
     this.invalidateSnapshot();
-    await this.getPage().locator(target).first().selectOption(value, { timeout: 10000 });
+    await root
+      .locator(target)
+      .first()
+      .selectOption(value, { timeout: opts?.timeoutMs ?? 10000 });
   }
 
-  async waitFor(condition: string): Promise<void> {
-    const page = this.getPage();
+  async waitFor(condition: string, opts?: StepActOptions): Promise<void> {
+    const { page, root } = await this.actRoot(opts);
     const ms = parseInt(condition, 10);
     if (!Number.isNaN(ms)) {
       await page.waitForTimeout(ms);
       return;
     }
+    const timeout = opts?.timeoutMs ?? 10000;
     // Combine clickable + fillable so we can wait for any element type
     await resolveAndAct(
-      [...buildClickableLocators(page, condition), ...buildFillableLocators(page, condition)],
-      (loc) => loc.waitFor({ state: 'visible', timeout: 10000 }),
+      [...buildClickableLocators(root, condition), ...buildFillableLocators(root, condition)],
+      (loc) => loc.waitFor({ state: 'visible', timeout }),
       `wait for "${condition}"`,
+      PlaywrightEngine.actOpts(opts),
     );
   }
 
-  async press(key: string): Promise<void> {
+  async press(key: string, opts?: StepActOptions): Promise<void> {
+    const { page } = await this.resolveSurface(opts);
     this.invalidateSnapshot();
-    await this.getPage().keyboard.press(key);
+    await page.keyboard.press(key);
   }
 
   async screenshot(): Promise<Buffer> {
@@ -979,9 +1273,10 @@ export class PlaywrightEngine implements IBrowserEngine {
       .catch(() => false);
   }
 
-  async assertTextPresent(text: string): Promise<boolean> {
-    const page = this.getPage();
+  async assertTextPresent(text: string, opts?: StepActOptions): Promise<boolean> {
+    const { page, root } = await this.actRoot(opts);
     const t = stripQuotes(text);
+    const timeout = opts?.timeoutMs ?? DET_PRESENT_TIMEOUT_MS;
 
     // Page title satisfies "title contains X" assertions without a DOM match
     const title = await page.title().catch(() => '');
@@ -989,17 +1284,17 @@ export class PlaywrightEngine implements IBrowserEngine {
 
     const re = new RegExp(escapeRegex(t), 'i');
     const locators = [
-      page.getByText(t, { exact: true }),
-      page.getByText(re),
-      page.getByRole('heading', { name: re }),
-      page.locator(`[aria-label*="${escapeAttr(t)}" i]`),
+      root.getByText(t, { exact: true }),
+      root.getByText(re),
+      root.getByRole('heading', { name: re }),
+      root.locator(`[aria-label*="${escapeAttr(t)}" i]`),
     ];
 
     // Auto-retrying visibility race, same shape as resolveAndAct phase 2
     try {
       await Promise.any(
         locators.map((loc): Promise<void> => {
-          const p = loc.first().waitFor({ state: 'visible', timeout: DET_PRESENT_TIMEOUT_MS });
+          const p = loc.first().waitFor({ state: 'visible', timeout });
           p.catch(() => {});
           return p;
         }),
@@ -1010,10 +1305,10 @@ export class PlaywrightEngine implements IBrowserEngine {
     }
   }
 
-  async assertTextAbsent(text: string, withinMs: number): Promise<boolean> {
-    const page = this.getPage();
+  async assertTextAbsent(text: string, withinMs: number, opts?: StepActOptions): Promise<boolean> {
+    const { page, root } = await this.actRoot(opts);
     const t = stripQuotes(text);
-    const loc = page.getByText(new RegExp(escapeRegex(t), 'i'));
+    const loc = root.getByText(new RegExp(escapeRegex(t), 'i'));
 
     // Two-sample settle check: absent now AND still absent after the window,
     // so late-arriving toasts within the window still fail the assertion.
@@ -1022,15 +1317,14 @@ export class PlaywrightEngine implements IBrowserEngine {
     return !(await PlaywrightEngine.anyVisible(loc));
   }
 
-  async assertUrlContains(fragment: string): Promise<boolean> {
-    const page = this.getPage();
+  async assertUrlContains(fragment: string, opts?: StepActOptions): Promise<boolean> {
+    const { page } = await this.resolveSurface(opts);
     const f = stripQuotes(fragment).toLowerCase();
+    const timeout = opts?.timeoutMs ?? DET_URL_TIMEOUT_MS;
     if (page.url().toLowerCase().includes(f)) return true;
     // Handle an in-flight redirect before declaring a miss
     try {
-      await page.waitForURL((url) => url.href.toLowerCase().includes(f), {
-        timeout: DET_URL_TIMEOUT_MS,
-      });
+      await page.waitForURL((url) => url.href.toLowerCase().includes(f), { timeout });
       return true;
     } catch {
       return false;
@@ -1040,14 +1334,18 @@ export class PlaywrightEngine implements IBrowserEngine {
   async assertElementState(
     target: string,
     state: 'enabled' | 'disabled' | 'visible' | 'hidden',
+    opts?: StepActOptions,
   ): Promise<boolean> {
-    const page = this.getPage();
+    const { page, root } = await this.actRoot(opts);
+    const nth = opts?.nth && opts.nth > 0 ? opts.nth : 1;
+    const idx = nth - 1;
+    const timeout = opts?.timeoutMs ?? DET_STATE_TIMEOUT_MS;
     const locators = detTargetVariants(target).flatMap((t) => [
-      ...buildClickableLocators(page, t),
-      ...buildFillableLocators(page, t),
+      ...buildClickableLocators(root, t),
+      ...buildFillableLocators(root, t),
     ]);
     const counts = await Promise.all(locators.map((loc) => loc.count().catch(() => 0)));
-    const matched = locators.filter((_, idx) => (counts[idx] ?? 0) > 0);
+    const matched = locators.filter((_, i) => (counts[i] ?? 0) >= nth);
 
     if (state === 'visible') {
       // Race ALL candidates: a strategy can match a hidden duplicate (e.g. a
@@ -1058,7 +1356,7 @@ export class PlaywrightEngine implements IBrowserEngine {
       try {
         await Promise.any(
           race.map((loc): Promise<void> => {
-            const p = loc.first().waitFor({ state: 'visible', timeout: DET_STATE_TIMEOUT_MS });
+            const p = loc.nth(idx).waitFor({ state: 'visible', timeout });
             p.catch(() => {});
             return p;
           }),
@@ -1074,13 +1372,13 @@ export class PlaywrightEngine implements IBrowserEngine {
       return state === 'hidden';
     }
 
-    const el = matched[0].first();
+    const el = matched[0].nth(idx);
     try {
       if (state === 'hidden') {
-        await el.waitFor({ state: 'hidden', timeout: DET_STATE_TIMEOUT_MS });
+        await el.waitFor({ state: 'hidden', timeout });
         return true;
       }
-      const deadline = Date.now() + DET_STATE_TIMEOUT_MS;
+      const deadline = Date.now() + timeout;
       for (;;) {
         const enabled = await el.isEnabled();
         if (state === 'enabled' ? enabled : !enabled) return true;
@@ -1092,10 +1390,11 @@ export class PlaywrightEngine implements IBrowserEngine {
     }
   }
 
-  async assertCount(target: string, n: number): Promise<boolean> {
-    const page = this.getPage();
-    const locators = detTargetVariants(target).flatMap((t) => buildClickableLocators(page, t));
-    const deadline = Date.now() + DET_COUNT_TIMEOUT_MS;
+  async assertCount(target: string, n: number, opts?: StepActOptions): Promise<boolean> {
+    const { page, root } = await this.actRoot(opts);
+    const timeout = opts?.timeoutMs ?? DET_COUNT_TIMEOUT_MS;
+    const locators = detTargetVariants(target).flatMap((t) => buildClickableLocators(root, t));
+    const deadline = Date.now() + timeout;
     for (;;) {
       const counts = await Promise.all(locators.map((loc) => loc.count().catch(() => 0)));
       const found = counts.find((c) => c > 0);

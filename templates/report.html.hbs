@@ -109,6 +109,9 @@
     .step-badge.det { background: var(--success-soft); color: var(--success); }
     .step-badge.ai { background: var(--accent-soft); color: var(--accent); }
     .step-badge.review { background: var(--warning-soft); color: var(--warning); }
+    .step-badge.soft { background: var(--warning-soft); color: var(--warning); }
+    .step-badge.optional { background: var(--border); color: var(--fg-muted); }
+    .step-badge.phase { background: var(--accent-soft); color: var(--accent); }
     .second-opinion { border-left: 3px solid var(--warning); padding-left: 0.5rem; color: var(--warning); }
 
     /* Needs review */
@@ -355,6 +358,28 @@
       <span style="float:right;font-size:0.8rem;color:var(--fg-muted)">{{passed}}/{{total}} passed · {{duration}}s</span>
     </div>
 
+    {{#if authError}}
+    <div style="background:var(--fail-bg,#2d1a1a);border:1px solid var(--fail,#e05c5c);border-radius:8px;padding:1rem 1.2rem;margin-bottom:1rem;display:flex;gap:1rem;align-items:flex-start">
+      <span style="font-size:1.4rem;line-height:1">🔐</span>
+      <div>
+        <div style="font-weight:600;color:var(--fail,#e05c5c);margin-bottom:0.3rem">Authentication Failed — all tests skipped</div>
+        <div style="font-size:0.85rem;color:var(--fg-muted)">{{authError.message}}</div>
+        {{#if authError.errorText}}
+        <div style="margin-top:0.6rem;font-size:0.85rem;color:var(--fail,#e05c5c)">Error on page: “{{authError.errorText}}”</div>
+        {{/if}}
+        {{#if authError.finalUrl}}
+        <div style="margin-top:0.6rem;font-size:0.8rem;color:var(--fg-muted)">Final URL: <code>{{authError.finalUrl}}</code>{{#if authError.pageTitle}} · Page title: <code>{{authError.pageTitle}}</code>{{/if}}</div>
+        {{/if}}
+        {{#if authError.timedOutSignals}}
+        <div style="margin-top:0.4rem;font-size:0.8rem;color:var(--fg-muted)">Completion signals that never fired: {{#each authError.timedOutSignals}}<code>{{this}}</code> {{/each}}</div>
+        {{/if}}
+        {{#if authError.screenshotPath}}
+        <div style="margin-top:0.6rem;font-size:0.8rem;color:var(--fg-muted)">Screenshot: <code>{{authError.screenshotPath}}</code></div>
+        {{/if}}
+      </div>
+    </div>
+    {{/if}}
+
     {{#each results}}
     <div class="test-card">
       <div class="test-header" onclick="toggleTest(this)">
@@ -376,6 +401,9 @@
                 {{step.raw}}
                 {{#if resolvedBy}}<span class="step-badge {{resolvedBy}}">{{resolvedBy}}</span>{{/if}}
                 {{#if needsReview}}<span class="step-badge review">needs review</span>{{/if}}
+                {{#if soft}}<span class="step-badge soft">soft</span>{{/if}}
+                {{#if optional}}<span class="step-badge optional">optional</span>{{/if}}
+                {{#unless (eq phase "test")}}{{#if phase}}<span class="step-badge phase">{{phase}}</span>{{/if}}{{/unless}}
                 {{#if claudeExplanation}}<div class="step-explanation">{{claudeExplanation}}</div>{{/if}}
                 {{#if secondOpinion}}<div class="step-explanation second-opinion">AI second opinion (disagrees — verdict stays fail): {{secondOpinion}}</div>{{/if}}
                 {{#if error}}<div class="step-explanation" style="color:var(--danger)">{{error}}</div>{{/if}}

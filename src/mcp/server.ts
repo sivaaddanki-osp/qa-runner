@@ -34,7 +34,16 @@ const SYNTAX_URI = 'qa-runner://syntax';
 const SYNTAX_REFERENCE = `# qa-runner syntax cheat-sheet
 
 Frontmatter (suite): suite, base_url, tags[], devices[], network(fast|slow-3g|offline),
-description, auth{username,password,loginUrl,cookieFile}
+description, auth{...}
+
+auth (login runs once per credential per run, session cached & shared; deterministic, no AI):
+  accessToken(+tokenKey,tokenDomain) — token injection, fastest, no UI
+  sessionFile — pre-captured Playwright storageState (SSO/OTP/unusual forms)
+  loginUrl + username + password — scripted UI login (single-form OR email-first two-step)
+  validationUrl — auto-learned from the first login; rarely needs setting by hand
+  successSelector — element only present when logged in (speeds up SPA in-place auth)
+Always use \${VAR} for username/password/accessToken — never inline secrets.
+Can't script the login (SSO/OTP)? Run: qa-runner login --suite <file>  (log in by hand once).
 
 Per-test metadata (before first step): priority(low|medium|high|critical), tags[],
 devices[], depends_on, sla, network
@@ -278,7 +287,11 @@ export async function startMcpServer(): Promise<void> {
           'and CLI output). Requires the package to be built. AI assertions use the ' +
           'configured provider (anthropic | openai | copilot | claude-code) — `copilot` and ' +
           '`claude-code` need no API key (they reuse your local CLI login). Runs the CLI as a ' +
-          'child process.',
+          'child process. If a suite is skipped for authentication failure, the summary shows ' +
+          'why (final URL, page title, on-page error, timed-out signals); common fixes: ' +
+          'correct the `auth:` loginUrl/credentials, set `successSelector` for SPA logins, or ' +
+          'tell the user to run `qa-runner login --suite <file>` to log in by hand once for ' +
+          'SSO/OTP flows (interactive — do not run it yourself).',
         inputSchema: {
           type: 'object',
           properties: {

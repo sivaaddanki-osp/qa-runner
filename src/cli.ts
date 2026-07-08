@@ -6,6 +6,7 @@ import { run } from './runner.js';
 import { discoverQaFiles } from './parser/folder-resolver.js';
 import { generateTestsFromUrl, generateTestsFromDescription } from './features/generator.js';
 import { recordSession } from './features/recorder.js';
+import { captureLoginSession } from './features/login-capture.js';
 import { startWatchMode } from './features/watch-mode.js';
 import { isChromiumInstalled, installChromium } from './browser-install.js';
 import { startUi } from './ui-command.js';
@@ -208,6 +209,37 @@ program
   .action(async (url: string, opts: RecordOpts) => {
     const output = str(opts.output, 'recorded.qa.md');
     await recordSession(url, output);
+  });
+
+interface LoginCmdOpts {
+  suite: unknown;
+  output: unknown;
+  username: unknown;
+}
+
+program
+  .command('login [url]')
+  .description(
+    'Open a headed browser to log in by hand (SSO/OTP/unusual forms); the session is saved and reused by future runs',
+  )
+  .option('--suite <path>', "Key the cached session from this suite's auth: block")
+  .option(
+    '--output <path>',
+    'Save to an explicit storageState file instead (reference it via auth.sessionFile)',
+  )
+  .option('--username <name>', 'Cache-key username when --suite is not given')
+  .action(async (url: string | undefined, opts: LoginCmdOpts) => {
+    try {
+      await captureLoginSession({
+        url,
+        suitePath: optStr(opts.suite),
+        output: optStr(opts.output),
+        username: optStr(opts.username),
+      });
+    } catch (err) {
+      process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+      process.exit(1);
+    }
   });
 
 interface UiCmdOpts {

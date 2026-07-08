@@ -3,7 +3,14 @@ import { dirname, join, relative, resolve } from 'path';
 import { randomUUID } from 'crypto';
 import { PlaywrightEngine } from './engine/playwright-engine.js';
 import { ChromeEngine } from './engine/chrome-engine.js';
-import { sessionPathFor } from './engine/auth.js';
+import {
+  readSessionMeta,
+  sessionIdFor,
+  sessionMetaPathFor,
+  sessionPathFor,
+  withLearnedValidation,
+  writeSessionMeta,
+} from './engine/auth.js';
 import { classifySuites } from './orchestrator/assertion-classifier.js';
 import { ClaudeRunner } from './orchestrator/claude-runner.js';
 import { resolveInput } from './parser/folder-resolver.js';
@@ -16,11 +23,146 @@ import { RunStatsCollector, writeRunStats } from './telemetry/run-stats.js';
 import { loadApiKeyIntoEnv } from './config.js';
 import { ensureChromium } from './browser-install.js';
 import type { IBrowserEngine } from './engine/interface.js';
-import type { CLIOptions, RunReport, SuiteResult, TestResult } from './types.js';
+import type {
+  AuthConfig,
+  AuthError,
+  CLIOptions,
+  LoginDiagnostics,
+  LoginOutcome,
+  RunReport,
+  SuiteResult,
+  TestResult,
+  TestSuite,
+} from './types.js';
+
+// Converts a final login failure into the AuthError attached to a SuiteResult,
+// carrying the diagnostics through to the HTML report.
+export function authErrorFrom(diagnostics: LoginDiagnostics): AuthError {
+  return {
+    message: `Login failed after ${diagnostics.attempts ?? 1} attempt(s): ${diagnostics.message}`,
+    screenshotPath: diagnostics.screenshotPath,
+    finalUrl: diagnostics.finalUrl,
+    pageTitle: diagnostics.pageTitle,
+    errorText: diagnostics.visibleErrorText,
+    timedOutSignals: diagnostics.timedOutSignals,
+  };
+}
+
+// Persists the learned Session metadata (landing URL et al.) after a fresh login.
+// Skipped when the session was merely validated — nothing new was learned.
+function recordSessionMeta(
+  metaPath: string,
+  credentialId: string,
+  cred: AuthConfig,
+  outcome: LoginOutcome & { ok: true },
+  durationMs: number,
+): void {
+  if (outcome.signal === 'validated-session') return;
+  writeSessionMeta(metaPath, {
+    version: 1,
+    credentialId,
+    loginUrl: cred.loginUrl,
+    landingUrl: outcome.landingUrl,
+    lastLoginAt: new Date().toISOString(),
+    lastLoginDurationMs: durationMs,
+    signal: outcome.signal,
+  });
+}
 
 function createEngine(engine: CLIOptions['engine']): IBrowserEngine {
   if (engine === 'chrome') return new ChromeEngine();
   return new PlaywrightEngine();
+}
+
+// Pre-warms sessions for all unique scripted-login credentials found across suites,
+// running each Login exactly once before any tests execute. Returns a map from
+// sessionId to 'ok' | AuthError. Suites sharing a credential reuse the same file.
+//
+// accessToken and sessionFile credentials are skipped — token injection is instant
+// (no session to cache) and sessionFile sessions are user-managed pre-captures.
+async function prewarmSessions(
+  suites: TestSuite[],
+  rootDir: string,
+  screenshotDir: string,
+  engineKind: CLIOptions['engine'],
+  headless: boolean,
+): Promise<Map<string, 'ok' | AuthError>> {
+  const results = new Map<string, 'ok' | AuthError>();
+
+  // Chrome engine has no scripted-login support — nothing to pre-warm.
+  if (engineKind === 'chrome') return results;
+
+  // Collect unique scripted-login credentials. Use the first suite's base_url as
+  // the login origin; suites sharing the same credential share the same base.
+  const seen = new Map<string, { cred: AuthConfig; sessionPath: string; baseUrl: string }>();
+  for (const suite of suites) {
+    const cred = suite.config.auth;
+    const isScriptedLogin =
+      cred && !cred.accessToken && !cred.sessionFile && (cred.username || cred.loginUrl);
+    if (isScriptedLogin && cred) {
+      const id = sessionIdFor(cred);
+      if (!seen.has(id)) {
+        seen.set(id, {
+          cred,
+          sessionPath: sessionPathFor(rootDir, cred),
+          baseUrl: suite.config.base_url ?? '',
+        });
+      }
+    }
+  }
+
+  if (seen.size === 0) return results;
+
+  const defaultDevice = {
+    name: 'Desktop Chrome',
+    viewport: { width: 1280, height: 720 },
+    isMobile: false,
+    hasTouch: false,
+  };
+
+  for (const [id, { cred, sessionPath, baseUrl }] of seen) {
+    if (existsSync(sessionPath)) {
+      // A cached session already exists — validated per suite via the (configured or
+      // learned) validationUrl in one navigation; re-acquired there if expired.
+      results.set(id, 'ok');
+    } else {
+      process.stdout.write(`  [auth-preflight] logging in for credential ${id.slice(0, 8)}…\n`);
+      const metaPath = sessionMetaPathFor(rootDir, cred);
+      const failScreenshotPath = join(screenshotDir, `auth-preflight-${id.slice(0, 8)}.png`);
+      const engine = new PlaywrightEngine();
+      // eslint-disable-next-line no-await-in-loop
+      await engine.launch(defaultDevice, undefined, headless, false, undefined);
+      const loginStart = Date.now();
+      // eslint-disable-next-line no-await-in-loop
+      const outcome = await engine.login(
+        withLearnedValidation(cred, readSessionMeta(metaPath)),
+        baseUrl,
+        failScreenshotPath,
+      );
+
+      if (outcome.ok) {
+        mkdirSync(dirname(sessionPath), { recursive: true });
+        // eslint-disable-next-line no-await-in-loop
+        await engine.saveSession(sessionPath);
+        recordSessionMeta(metaPath, id, cred, outcome, Date.now() - loginStart);
+        process.stdout.write(`  [auth-preflight] ✓ session cached (${id.slice(0, 8)})\n`);
+        results.set(id, 'ok');
+      } else {
+        const authError = authErrorFrom(outcome.diagnostics);
+        process.stderr.write(
+          `  [auth-preflight] ✗ ${authError.message} (${id.slice(0, 8)})${
+            authError.screenshotPath ? ` — screenshot: ${authError.screenshotPath}` : ''
+          }\n`,
+        );
+        results.set(id, authError);
+      }
+
+      // eslint-disable-next-line no-await-in-loop
+      await engine.close();
+    }
+  }
+
+  return results;
 }
 
 function deviceMatchesFilter(deviceName: string, filters: string[]): boolean {
@@ -35,7 +177,7 @@ function deviceMatchesFilter(deviceName: string, filters: string[]): boolean {
 // the environment — so precedence is shell env > --env file > auto-loaded .qa/.env
 // (lower-precedence files are loaded later and skip keys already set). `silent`
 // suppresses the not-found notice for the optional auto-loaded .qa/.env.
-function loadEnvFile(envPath: string, silent = false): void {
+export function loadEnvFile(envPath: string, silent = false): void {
   if (!existsSync(envPath)) {
     if (!silent) process.stdout.write(`  [env] File not found: ${envPath}\n`);
     return;
@@ -118,6 +260,17 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
   const devices = resolveDevices(options.devices, options.device);
   const stats = new RunStatsCollector(runId);
 
+  // Pre-flight: establish Sessions for every unique scripted-login Credential before
+  // any tests run. Each credential logs in exactly once; suites sharing a credential
+  // reuse the cached storageState. Failures are reported per-suite, not per-test.
+  const preflightResults = await prewarmSessions(
+    suites,
+    process.cwd(),
+    screenshotDir,
+    options.engine,
+    options.headless,
+  );
+
   // Un-awaited on purpose: the classifier Haiku call (disk-cached by file hash)
   // overlaps the first browser launch. classifySuites never rejects — failures
   // degrade to routing those asserts to the AI evaluator.
@@ -139,104 +292,163 @@ export async function run(input: string, options: CLIOptions): Promise<number> {
     const results: TestResult[] = [];
     const baseUrl = suite.config.base_url ?? '';
 
-    for (const device of devices) {
-      const engine = createEngine(options.engine);
-      const network = options.network ?? suite.config.network;
+    // Check whether the pre-flight phase already determined this credential failed.
+    const cred = suite.config.auth;
+    const preflightId =
+      cred && !cred.accessToken && !cred.sessionFile && (cred.username || cred.loginUrl)
+        ? sessionIdFor(cred)
+        : undefined;
+    const preflightOutcome = preflightId ? preflightResults.get(preflightId) : undefined;
 
-      // Resolve the Credential and the Session to load (cached or explicit) BEFORE
-      // launch, so the context can start authenticated. Chrome engine has no session
-      // support, so auth is Playwright-only.
-      const cred = suite.config.auth;
-      const usingAuth =
-        Boolean(cred && (cred.username || cred.sessionFile)) && options.engine !== 'chrome';
-      const sessionPath =
-        cred && !cred.sessionFile && (cred.username || cred.loginUrl)
-          ? sessionPathFor(process.cwd(), cred)
-          : undefined;
-      const loadPath =
-        cred?.sessionFile ?? (sessionPath && existsSync(sessionPath) ? sessionPath : undefined);
-
-      const launchStart = Date.now();
-      await engine.launch(device, network, options.headless, options.disableCors, loadPath);
-      stats.recordBrowserLaunch(Date.now() - launchStart);
-
-      // Pre-suite authentication phase: log in (or validate the loaded Session) and
-      // refresh the cached Session. A login failure fails the suite's tests.
-      let authFailed = false;
-      if (usingAuth && cred) {
-        let authed = false;
-        try {
-          authed = await engine.login(cred, baseUrl);
-          if (authed && sessionPath) {
-            mkdirSync(dirname(sessionPath), { recursive: true });
-            await engine.saveSession(sessionPath);
-          }
-        } catch (err) {
-          process.stderr.write(
-            `  [auth] ${suite.config.suite}: login error — ${err instanceof Error ? err.message : String(err)}\n`,
-          );
-        }
-        if (!authed) {
-          authFailed = true;
-          process.stdout.write(
-            `  ✗ [${device.name}] authentication failed — skipping ${suite.config.suite} tests\n`,
-          );
-          for (const test of suite.tests) {
-            results.push({ test, device, status: 'fail', steps: [], duration: 0, anomalies: [] });
-          }
+    if (preflightOutcome && preflightOutcome !== 'ok') {
+      // Pre-flight login failed — skip all tests in this suite immediately.
+      const authError = preflightOutcome;
+      process.stderr.write(
+        `  ✗ ${suite.config.suite}: skipping all tests — ${authError.message}\n`,
+      );
+      for (const test of suite.tests) {
+        for (const device of devices) {
+          results.push({ test, device, status: 'skip', steps: [], duration: 0, anomalies: [] });
         }
       }
+      suiteResults.push({
+        suite,
+        results,
+        regressionDiffs: [],
+        passed: 0,
+        failed: 0,
+        skipped: results.length,
+        duration: Date.now() - suiteStart,
+        authError,
+      });
+    } else {
+      // Set when any device's in-run login fails, so the suite's report entry
+      // carries the diagnostics instead of a bare skip.
+      let suiteAuthError: AuthError | undefined;
+      for (const device of devices) {
+        const engine = createEngine(options.engine);
+        const network = options.network ?? suite.config.network;
 
-      const passedTests = new Set<string>();
+        // Resolve the Credential and the Session to load (cached or explicit) BEFORE
+        // launch, so the context can start authenticated. Chrome engine has no session
+        // support, so auth is Playwright-only.
+        const usingAuth =
+          Boolean(cred && (cred.accessToken || cred.username || cred.sessionFile)) &&
+          options.engine !== 'chrome';
+        const sessionPath =
+          cred && !cred.sessionFile && (cred.username || cred.loginUrl)
+            ? sessionPathFor(process.cwd(), cred)
+            : undefined;
+        const loadPath =
+          cred?.sessionFile ?? (sessionPath && existsSync(sessionPath) ? sessionPath : undefined);
 
-      if (!authFailed) {
-        for (const test of suite.tests) {
-          const hasDeviceFilter = test.devices.length > 0;
-          const deviceAllowed = !hasDeviceFilter || deviceMatchesFilter(device.name, test.devices);
-          const depFailed = test.dependsOn && !passedTests.has(test.dependsOn);
+        const launchStart = Date.now();
+        await engine.launch(device, network, options.headless, options.disableCors, loadPath);
+        stats.recordBrowserLaunch(Date.now() - launchStart);
 
-          if (depFailed) {
-            process.stdout.write(
-              `  — [${device.name}] ${test.name} (skipped — ${test.dependsOn} did not pass)\n`,
-            );
-            results.push({ test, device, status: 'skip', steps: [], duration: 0, anomalies: [] });
-          } else if (deviceAllowed) {
-            process.stdout.write(`  » [${device.name}] ${test.name}\n`);
-            const result = await claudeRunner.runTest(
-              test,
-              engine,
-              device,
+        // In-run session validation: verify the pre-warmed (or cached) Session is still
+        // live. If the validationUrl redirects, the session expired mid-run; engine.login()
+        // will re-acquire it using performLoginWithRetry (with retry/backoff).
+        let authFailed = false;
+        if (usingAuth && cred) {
+          const metaPath = sessionPath ? sessionMetaPathFor(process.cwd(), cred) : undefined;
+          const deviceSlug = device.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          const authScreenshotPath = join(screenshotDir, `auth-failure-${deviceSlug}.png`);
+          let authed = false;
+          try {
+            const loginStart = Date.now();
+            const outcome = await engine.login(
+              withLearnedValidation(cred, metaPath ? readSessionMeta(metaPath) : null),
               baseUrl,
-              suite.config.description,
-              suite.filePath,
+              authScreenshotPath,
             );
-            if (result.status === 'pass') passedTests.add(test.name);
-
-            results.push(result);
-            const icon = result.status === 'pass' ? '✓' : '✗';
+            authed = outcome.ok;
+            if (outcome.ok && sessionPath) {
+              mkdirSync(dirname(sessionPath), { recursive: true });
+              await engine.saveSession(sessionPath);
+              if (metaPath) {
+                recordSessionMeta(
+                  metaPath,
+                  sessionIdFor(cred),
+                  cred,
+                  outcome,
+                  Date.now() - loginStart,
+                );
+              }
+            }
+            if (!outcome.ok) {
+              suiteAuthError = authErrorFrom(outcome.diagnostics);
+            }
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            process.stderr.write(`  [auth] ${suite.config.suite}: login error — ${message}\n`);
+            suiteAuthError = { message };
+          }
+          if (!authed) {
+            authFailed = true;
             process.stdout.write(
-              `  ${icon} [${device.name}] ${test.name} (${result.duration}ms)\n`,
+              `  ✗ [${device.name}] authentication failed — skipping ${suite.config.suite} tests\n`,
             );
+            for (const test of suite.tests) {
+              results.push({ test, device, status: 'skip', steps: [], duration: 0, anomalies: [] });
+            }
           }
         }
+
+        const passedTests = new Set<string>();
+
+        if (!authFailed) {
+          for (const test of suite.tests) {
+            const hasDeviceFilter = test.devices.length > 0;
+            const deviceAllowed =
+              !hasDeviceFilter || deviceMatchesFilter(device.name, test.devices);
+            const depFailed = test.dependsOn && !passedTests.has(test.dependsOn);
+
+            if (depFailed) {
+              process.stdout.write(
+                `  — [${device.name}] ${test.name} (skipped — ${test.dependsOn} did not pass)\n`,
+              );
+              results.push({ test, device, status: 'skip', steps: [], duration: 0, anomalies: [] });
+            } else if (deviceAllowed) {
+              process.stdout.write(`  » [${device.name}] ${test.name}\n`);
+              const result = await claudeRunner.runTest(
+                test,
+                engine,
+                device,
+                baseUrl,
+                suite.config.description,
+                suite.filePath,
+                { setup: suite.setup, teardown: suite.teardown },
+              );
+              if (result.status === 'pass') passedTests.add(test.name);
+
+              results.push(result);
+              const icon = result.status === 'pass' ? '✓' : '✗';
+              process.stdout.write(
+                `  ${icon} [${device.name}] ${test.name} (${result.duration}ms)\n`,
+              );
+            }
+          }
+        }
+
+        await engine.close();
       }
 
-      await engine.close();
-    }
+      const regressionDiffs = options.baseline
+        ? diffScreenshots(screenshotDir, options.baseline, join(outputDir, 'diffs'))
+        : [];
 
-    const regressionDiffs = options.baseline
-      ? diffScreenshots(screenshotDir, options.baseline, join(outputDir, 'diffs'))
-      : [];
-
-    suiteResults.push({
-      suite,
-      results,
-      regressionDiffs,
-      passed: results.filter((r) => r.status === 'pass').length,
-      failed: results.filter((r) => r.status === 'fail').length,
-      skipped: results.filter((r) => r.status === 'skip').length,
-      duration: Date.now() - suiteStart,
-    });
+      suiteResults.push({
+        suite,
+        results,
+        regressionDiffs,
+        passed: results.filter((r) => r.status === 'pass').length,
+        failed: results.filter((r) => r.status === 'fail').length,
+        skipped: results.filter((r) => r.status === 'skip').length,
+        duration: Date.now() - suiteStart,
+        authError: suiteAuthError,
+      });
+    } // end else (preflightOutcome !== 'ok')
   }
 
   const report: RunReport = {

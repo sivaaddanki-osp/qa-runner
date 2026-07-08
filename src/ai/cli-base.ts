@@ -73,10 +73,23 @@ function spawnOnce(cmd: string, args: string[], input: string): Promise<string> 
       );
     });
     child.on('close', (code: number | null) => {
+      const out = stdout.trim();
+      const err = stderr.trim();
       if ((code ?? 1) !== 0) {
-        reject(new Error(`${cmd} exited with code ${code ?? 'unknown'}: ${stderr.trim()}`));
+        reject(new Error(`${cmd} exited with code ${code ?? 'unknown'}: ${err}`));
+      } else if (out === '') {
+        // Some agent CLIs (e.g. an unauthenticated GitHub Copilot CLI) print an
+        // error to stderr and still exit 0. Surface that as a failure instead of
+        // returning "" — otherwise the empty text is parsed as a failed AI
+        // evaluation and silently fails every step.
+        reject(
+          new Error(
+            `${cmd} produced no output${err ? `: ${err}` : ''}. ` +
+              `If this is an authentication error, log in to the CLI or configure an API-key provider.`,
+          ),
+        );
       } else {
-        resolve(stdout.trim());
+        resolve(out);
       }
     });
     child.stdin?.write(input);

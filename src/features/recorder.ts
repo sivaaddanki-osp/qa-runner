@@ -1,12 +1,7 @@
 import { chromium } from 'playwright-core';
 import { writeFileSync } from 'fs';
-
-interface RecordedAction {
-  type: string;
-  target?: string;
-  value?: string;
-  url?: string;
-}
+import { buildRecordedQaMd, detectLoginSequence, writeSecretsToQaEnv } from './recorded-login.js';
+import type { RecordedAction } from './recorded-login.js';
 
 export async function recordSession(baseUrl: string, outputPath: string): Promise<void> {
   const browser = await chromium.launch({ headless: false });
@@ -52,6 +47,9 @@ export async function recordSession(baseUrl: string, outputPath: string): Promis
         type: 'fill',
         target: label,
         value: el.value,
+        // The input's type attribute — lets login detection spot the password
+        // fill regardless of how the field is labelled.
+        inputType: el instanceof HTMLInputElement ? el.type : undefined,
       });
     });
   });
@@ -62,33 +60,26 @@ export async function recordSession(baseUrl: string, outputPath: string): Promis
   await page.waitForEvent('close', { timeout: 0 }).catch(() => null);
   await browser.close();
 
-  const lines = actions
-    .map((a) => {
-      if (a.type === 'navigate' && a.url) {
-        const path = a.url.replace(baseUrl.replace(/\/$/, ''), '') || '/';
-        return `- Navigate to ${path}`;
-      }
-      if (a.type === 'click' && a.target) return `- Click: ${a.target}`;
-      if (a.type === 'fill' && a.target && a.value) return `- Fill ${a.target}: ${a.value}`;
-      return null;
-    })
-    .filter((l): l is string => l !== null);
+  // A recorded login becomes an auth: block (cached-session model) instead of raw
+  // steps; its secrets go to the gitignored .qa/.env, never into the .qa.md.
+  const login = detectLoginSequence(actions, baseUrl);
+  let vars = { username: 'QA_USERNAME', password: 'QA_PASSWORD' };
+  if (login) {
+    const result = writeSecretsToQaEnv(process.cwd(), {
+      QA_USERNAME: login.usernameValue,
+      QA_PASSWORD: login.passwordValue,
+    });
+    vars = { username: result.varNames.QA_USERNAME, password: result.varNames.QA_PASSWORD };
+    console.warn(
+      `[recorder] Login detected — emitted an auth: block. Secrets ${[...result.written, ...result.reused].join(', ')} are in ${result.envPath}`,
+    );
+    if (!result.gitignoreCovered) {
+      console.warn(
+        '[recorder] WARNING: .qa/.env is not covered by your .gitignore — add ".qa/.env" to it before committing.',
+      );
+    }
+  }
 
-  const content = [
-    '---',
-    'suite: Recorded Session',
-    `base_url: ${baseUrl}`,
-    'tags: [recorded]',
-    '---',
-    '',
-    '## Test: Recorded Flow',
-    'priority: medium',
-    '',
-    ...lines,
-    '- Screenshot: end-state',
-    '',
-  ].join('\n');
-
-  writeFileSync(outputPath, content, 'utf-8');
+  writeFileSync(outputPath, buildRecordedQaMd(actions, baseUrl, login, vars), 'utf-8');
   console.warn(`[recorder] Saved to ${outputPath}`);
 }

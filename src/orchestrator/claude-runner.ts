@@ -21,6 +21,7 @@ import type {
   SnapshotElement,
   A11yIssue,
   TestStep,
+  StepActOptions,
 } from '../types.js';
 
 const BLOCKING_A11Y_IMPACTS = new Set(['serious', 'critical']);
@@ -254,8 +255,25 @@ export class ClaudeRunner {
     });
   }
 
+  // A failed step halts the test unless it is soft or optional (both continue;
+  // see the verdict roll-up in runTest for how each is counted).
+  private static continuesOnFail(step: TestStep): boolean {
+    return Boolean(step.modifiers?.soft || step.modifiers?.optional);
+  }
+
+  // The soft/optional flags for a failed step, so the reporter can badge it and the
+  // verdict roll-up can exclude optional steps. Applied via Object.assign at call sites
+  // (the target is always a local/array element, never a function parameter).
+  private static failFlags(step: TestStep): { soft?: true; optional?: true } {
+    const flags: { soft?: true; optional?: true } = {};
+    if (step.modifiers?.soft) flags.soft = true;
+    if (step.modifiers?.optional) flags.optional = true;
+    return flags;
+  }
+
   // Awaits a pending background evaluation and merges results into stepResults.
-  // Returns true if any step failed (caller should stop the test).
+  // Returns true if any HARD (non-soft, non-optional) step failed — the caller
+  // should stop the test (unless it is running a best-effort teardown).
   private async flushPendingEval(
     pending: PendingEval,
     stepResults: StepResult[],
@@ -266,17 +284,20 @@ export class ClaudeRunner {
       entries = await pending.promise;
     } catch {
       // Eval threw — mark exactly the skeleton steps this eval owned as fail
+      let stop = false;
       for (const k of pending.stepIndices) {
         const sr = stepResults[k];
         if (sr) {
           sr.status = 'fail';
           sr.claudeExplanation = 'Evaluation error';
+          Object.assign(sr, ClaudeRunner.failFlags(sr.step));
+          if (!ClaudeRunner.continuesOnFail(sr.step)) stop = true;
         }
       }
-      return true;
+      return stop;
     }
 
-    let anyFail = false;
+    let anyStop = false;
     for (const entry of entries) {
       const sr = stepResults[entry.stepIndex];
       if (sr) {
@@ -296,11 +317,14 @@ export class ClaudeRunner {
           });
         }
 
-        if (entry.response.status === 'fail') anyFail = true;
+        if (entry.response.status === 'fail') {
+          Object.assign(sr, ClaudeRunner.failFlags(sr.step));
+          if (!ClaudeRunner.continuesOnFail(sr.step)) anyStop = true;
+        }
       }
     }
 
-    return anyFail;
+    return anyStop;
   }
 
   async runTest(
@@ -310,8 +334,90 @@ export class ClaudeRunner {
     baseUrl: string,
     projectContext?: string,
     suiteFilePath?: string,
+    hooks?: { setup?: TestStep[]; teardown?: TestStep[] },
   ): Promise<TestResult> {
     const start = Date.now();
+    const allSteps: StepResult[] = [];
+    const allAnomalies: AnomalyReport[] = [];
+    let a11yIssues: A11yIssue[] | undefined;
+
+    // Runs one lifecycle phase, tagging every produced step result with `phase`.
+    const runPhase = async (
+      steps: TestStep[],
+      phase: 'setup' | 'test' | 'teardown',
+      label: string,
+    ): Promise<boolean> => {
+      const out = await this.runSteps(
+        steps,
+        engine,
+        device,
+        baseUrl,
+        label,
+        phase,
+        projectContext,
+        suiteFilePath,
+      );
+      for (const sr of out.stepResults) sr.phase = phase;
+      allSteps.push(...out.stepResults);
+      allAnomalies.push(...out.anomalies);
+      if (out.a11yIssues) a11yIssues = [...(a11yIssues ?? []), ...out.a11yIssues];
+      return out.stopped;
+    };
+
+    // Setup runs before the body; a hard setup failure fails the test and skips the body.
+    let setupStopped = false;
+    if (hooks?.setup && hooks.setup.length > 0) {
+      setupStopped = await runPhase(hooks.setup, 'setup', `${test.name} (setup)`);
+    }
+    if (!setupStopped) {
+      await runPhase(test.steps, 'test', test.name);
+    }
+    // Teardown always runs, best-effort: its failures are recorded but never flip the
+    // verdict, and a thrown error never aborts the suite loop.
+    if (hooks?.teardown && hooks.teardown.length > 0) {
+      try {
+        await runPhase(hooks.teardown, 'teardown', `${test.name} (teardown)`);
+      } catch {
+        // best-effort cleanup — swallow
+      }
+    }
+
+    // Verdict: a step counts against the test when it failed, is not optional, and is
+    // not part of teardown. (soft failures still count — they only differ from a normal
+    // failure in that execution continues.)
+    const failed = allSteps.some(
+      (s) => s.status === 'fail' && !s.optional && s.phase !== 'teardown',
+    );
+
+    return {
+      test,
+      device,
+      status: failed ? 'fail' : 'pass',
+      steps: allSteps,
+      duration: Date.now() - start,
+      anomalies: allAnomalies,
+      a11yIssues,
+    };
+  }
+
+  // Executes one ordered list of steps (a test body, or a setup/teardown hook),
+  // preserving the assert-window / pendingEval / det-fail-interleave state machine.
+  // Returns the produced results plus whether a hard failure stopped the run early.
+  private async runSteps(
+    steps: TestStep[],
+    engine: IBrowserEngine,
+    device: DeviceProfile,
+    baseUrl: string,
+    name: string,
+    phase: 'setup' | 'test' | 'teardown',
+    projectContext?: string,
+    suiteFilePath?: string,
+  ): Promise<{
+    stepResults: StepResult[];
+    anomalies: AnomalyReport[];
+    a11yIssues?: A11yIssue[];
+    stopped: boolean;
+  }> {
     const stepResults: StepResult[] = [];
     const anomalies: AnomalyReport[] = [];
     let a11yIssues: A11yIssue[] | undefined;
@@ -320,7 +426,10 @@ export class ClaudeRunner {
     // so browser work overlaps with API calls.
     let pendingEval: PendingEval | null = null;
 
-    const { steps } = test;
+    // Teardown is best-effort: a failed step there never halts the remaining cleanup.
+    const haltsOn = (step: TestStep): boolean =>
+      phase !== 'teardown' && !ClaudeRunner.continuesOnFail(step);
+
     let i = 0;
     let shouldStop = false;
 
@@ -341,7 +450,7 @@ export class ClaudeRunner {
         if (pendingEval !== null) {
           const failed = await this.flushPendingEval(pendingEval, stepResults, anomalies);
           pendingEval = null;
-          if (failed) shouldStop = true;
+          if (failed && phase !== 'teardown') shouldStop = true;
         }
 
         if (!shouldStop) {
@@ -383,9 +492,8 @@ export class ClaudeRunner {
               } else {
                 // Deterministic verdict is final — Claude only explains and
                 // offers a second opinion; it can never flip fail→pass.
-                shouldStop = true;
                 await this.handleDetFailure(
-                  test,
+                  name,
                   s,
                   classified,
                   engine,
@@ -395,6 +503,7 @@ export class ClaudeRunner {
                   detMs,
                   projectContext,
                 );
+                if (haltsOn(s)) shouldStop = true;
               }
             } else {
               // Skeletons are pushed in step order so report order matches
@@ -496,10 +605,7 @@ export class ClaudeRunner {
           // Always capture a live frame for the web UI preview
           try {
             const liveFrame = await engine.screenshot();
-            const livePath = this.saveScreenshot(
-              liveFrame,
-              `${test.name}-live-${stepResults.length}`,
-            );
+            const livePath = this.saveScreenshot(liveFrame, `${name}-live-${stepResults.length}`);
             process.stdout.write(`__LIVE_SCREENSHOT__:${livePath}\n`);
           } catch {
             // Non-critical — don't break the run if frame capture fails
@@ -510,7 +616,7 @@ export class ClaudeRunner {
             if (pendingEval !== null) {
               const failed = await this.flushPendingEval(pendingEval, stepResults, anomalies);
               pendingEval = null;
-              if (failed) shouldStop = true;
+              if (failed && phase !== 'teardown') shouldStop = true;
             }
 
             if (!shouldStop) {
@@ -520,7 +626,7 @@ export class ClaudeRunner {
               screenshotBase64 = screenshotBuffer.toString('base64');
               screenshotPath = this.saveScreenshot(
                 screenshotBuffer,
-                `${test.name}-${step.type}-${stepResults.length}`,
+                `${name}-${step.type}-${stepResults.length}`,
               );
 
               const evalCapture = await engine.screenshotForEval();
@@ -571,7 +677,7 @@ export class ClaudeRunner {
             if (pendingEval !== null) {
               const failed = await this.flushPendingEval(pendingEval, stepResults, anomalies);
               pendingEval = null;
-              if (failed) shouldStop = true;
+              if (failed && phase !== 'teardown') shouldStop = true;
             }
 
             if (!shouldStop) {
@@ -605,7 +711,7 @@ export class ClaudeRunner {
             screenshotBase64 = screenshotBuffer.toString('base64');
             screenshotPath = this.saveScreenshot(
               screenshotBuffer,
-              `${test.name}-${step.type}-${stepResults.length}`,
+              `${name}-${step.type}-${stepResults.length}`,
             );
             claudeExplanation = 'Screenshot captured.';
           }
@@ -621,7 +727,7 @@ export class ClaudeRunner {
             screenshotBase64 = screenshotBuffer.toString('base64');
             screenshotPath = this.saveScreenshot(
               screenshotBuffer,
-              `${test.name}-FAIL-${stepResults.length}`,
+              `${name}-FAIL-${stepResults.length}`,
             );
 
             const response = await this.evaluateFailure(
@@ -698,7 +804,9 @@ export class ClaudeRunner {
           });
 
           if (status === 'fail') {
-            shouldStop = true;
+            Object.assign(stepResults[stepResults.length - 1], ClaudeRunner.failFlags(step));
+            if (haltsOn(step)) shouldStop = true;
+            else i += 1;
           } else {
             i += 1;
           }
@@ -711,24 +819,27 @@ export class ClaudeRunner {
       await this.flushPendingEval(pendingEval, stepResults, anomalies);
     }
 
-    const passed = stepResults.every((s) => s.status === 'pass');
-
-    return {
-      test,
-      device,
-      status: passed ? 'pass' : 'fail',
-      steps: stepResults,
-      duration: Date.now() - start,
-      anomalies,
-      a11yIssues,
-    };
+    return { stepResults, anomalies, a11yIssues, stopped: shouldStop };
   }
 
   private async executeStep(
     engine: IBrowserEngine,
-    step: { type: string; target?: string; value?: string; screenshotName?: string },
+    step: TestStep,
     baseUrl: string,
   ): Promise<void> {
+    const mods = step.modifiers;
+    const opts: StepActOptions | undefined = mods
+      ? {
+          timeoutMs: mods.timeoutMs,
+          nth: mods.nth,
+          within: mods.within,
+          tab: mods.tab,
+          frame: mods.frame,
+        }
+      : undefined;
+    // Arm a one-shot dialog handler immediately before the action that provokes it.
+    if (mods?.dialog) engine.armDialog(mods.dialog);
+
     switch (step.type) {
       case 'navigate': {
         let url: string;
@@ -743,25 +854,70 @@ export class ClaudeRunner {
         break;
       }
       case 'click':
-        if (step.target) await engine.click(step.target);
+        if (step.target) await engine.click(step.target, opts);
+        break;
+      case 'double-click':
+        if (step.target) await engine.doubleClick(step.target, opts);
+        break;
+      case 'right-click':
+        if (step.target) await engine.rightClick(step.target, opts);
         break;
       case 'fill':
-        if (step.target && step.value) await engine.fill(step.target, step.value);
+        if (step.target && step.value) await engine.fill(step.target, step.value, opts);
+        break;
+      case 'check':
+        if (step.target) await engine.check(step.target, opts);
+        break;
+      case 'uncheck':
+        if (step.target) await engine.uncheck(step.target, opts);
+        break;
+      case 'clear':
+        if (step.target) await engine.clear(step.target, opts);
+        break;
+      case 'upload':
+        if (step.value) await engine.upload(step.target ?? '', step.value, opts);
+        break;
+      case 'focus':
+        if (step.target) await engine.focus(step.target, opts);
+        break;
+      case 'blur':
+        if (step.target) await engine.blur(step.target, opts);
         break;
       case 'hover':
-        if (step.target) await engine.hover(step.target);
+        if (step.target) await engine.hover(step.target, opts);
         break;
       case 'scroll':
-        await engine.scroll(step.target);
+        await engine.scroll(step.target, opts);
         break;
       case 'select':
-        if (step.target && step.value) await engine.select(step.target, step.value);
+        if (step.target && step.value) await engine.select(step.target, step.value, opts);
         break;
       case 'wait':
-        if (step.value) await engine.waitFor(step.value);
+        if (step.value) await engine.waitFor(step.value, opts);
         break;
       case 'press':
-        if (step.value) await engine.press(step.value);
+        if (step.value) await engine.press(step.value, opts);
+        break;
+      case 'reload':
+        await engine.reload();
+        break;
+      case 'back':
+        await engine.back();
+        break;
+      case 'forward':
+        await engine.forward();
+        break;
+      case 'resize': {
+        const m = step.value?.match(/^(\d+)x(\d+)$/i);
+        if (m) await engine.resize(parseInt(m[1], 10), parseInt(m[2], 10));
+        break;
+      }
+      case 'accept-dialog':
+        // Standalone arm-before verb: the NEXT step's action triggers the dialog.
+        engine.armDialog({ action: 'accept' });
+        break;
+      case 'dismiss-dialog':
+        engine.armDialog({ action: 'dismiss' });
         break;
       case 'assert':
       case 'screenshot':
@@ -965,7 +1121,7 @@ ${assertionsList}`;
   // human-readable explanation and an independent second opinion only — if it
   // disagrees the step stays failed, badged "needs review" for a human to settle.
   private async handleDetFailure(
-    test: TestCase,
+    name: string,
     step: TestStep,
     classified: ClassifiedAssert,
     engine: IBrowserEngine,
@@ -988,7 +1144,7 @@ ${assertionsList}`;
     try {
       const buffer = await engine.screenshot();
       screenshotBase64 = buffer.toString('base64');
-      screenshotPath = this.saveScreenshot(buffer, `${test.name}-DETFAIL-${stepResults.length}`);
+      screenshotPath = this.saveScreenshot(buffer, `${name}-DETFAIL-${stepResults.length}`);
       const snapshot = await engine.getPageSnapshot();
       ariaSnapshot = snapshot.ariaTree;
 
@@ -1043,6 +1199,8 @@ ${assertionsList}`;
       assertClass: classified.class,
       needsReview,
       secondOpinion,
+      soft: step.modifiers?.soft,
+      optional: step.modifiers?.optional,
     });
   }
 

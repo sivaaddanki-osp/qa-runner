@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sign in</title>
+  </head>
+  <body>
+    <main>
+      <h1>Sign in</h1>
+      <form id="login">
+        <div id="step-email">
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="username" />
+          <button type="submit">Continue</button>
+        </div>
+        <div id="step-password" hidden>
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" />
+          <button type="submit">Sign in</button>
+        </div>
+      </form>
+    </main>
+    <script>
+      var revealed = false;
+      document.getElementById('login').addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (!revealed) {
+          revealed = true;
+          document.getElementById('step-email').hidden = true;
+          document.getElementById('step-password').hidden = false;
+        } else if (document.getElementById('password').value === 'correct') {
+          window.location.href = 'login-success.html';
+        }
+      });
+    </script>
+  </body>
+</html>

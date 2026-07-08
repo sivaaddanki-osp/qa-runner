@@ -6,6 +6,7 @@ import type {
   UISnapshot,
   PageSnapshot,
   AuthConfig,
+  LoginOutcome,
 } from '../types.js';
 
 const NOT_LAUNCHED =
@@ -29,7 +30,7 @@ export class ChromeEngine implements IBrowserEngine {
     return Promise.reject(new Error(NOT_LAUNCHED));
   }
 
-  login(_cred: AuthConfig, _baseUrl?: string): Promise<boolean> {
+  login(_cred: AuthConfig, _baseUrl?: string, _screenshotPath?: string): Promise<LoginOutcome> {
     return Promise.reject(new Error('ChromeEngine.login: not supported — use --engine playwright'));
   }
 
@@ -68,6 +69,58 @@ export class ChromeEngine implements IBrowserEngine {
 
   press(_key: string): Promise<void> {
     return Promise.reject(new Error('ChromeEngine.press: engine not launched'));
+  }
+
+  check(_target: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.check: engine not launched'));
+  }
+
+  uncheck(_target: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.uncheck: engine not launched'));
+  }
+
+  clear(_target: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.clear: engine not launched'));
+  }
+
+  doubleClick(_target: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.doubleClick: engine not launched'));
+  }
+
+  rightClick(_target: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.rightClick: engine not launched'));
+  }
+
+  upload(_target: string, _files: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.upload: engine not launched'));
+  }
+
+  focus(_target: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.focus: engine not launched'));
+  }
+
+  blur(_target: string): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.blur: engine not launched'));
+  }
+
+  reload(): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.reload: engine not launched'));
+  }
+
+  back(): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.back: engine not launched'));
+  }
+
+  forward(): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.forward: engine not launched'));
+  }
+
+  resize(_width: number, _height: number): Promise<void> {
+    return Promise.reject(new Error('ChromeEngine.resize: engine not launched'));
+  }
+
+  armDialog(): void {
+    // No-op: ChromeEngine is a stub; dialog handling is a Playwright concern.
   }
 
   screenshot(): Promise<Buffer> {

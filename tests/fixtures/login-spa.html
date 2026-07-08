@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sign in</title>
+  </head>
+  <body>
+    <main>
+      <form id="login">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" autocomplete="username" />
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" />
+        <button type="submit">Sign in</button>
+      </form>
+      <div id="dashboard" hidden><h1>Welcome back</h1></div>
+    </main>
+    <script>
+      // SPA-style in-place auth: the URL never changes.
+      document.getElementById('login').addEventListener('submit', function (e) {
+        e.preventDefault();
+        if (document.getElementById('password').value === 'correct') {
+          document.getElementById('login').hidden = true;
+          document.getElementById('dashboard').hidden = false;
+        }
+      });
+    </script>
+  </body>
+</html>

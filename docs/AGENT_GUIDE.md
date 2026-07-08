@@ -84,16 +84,95 @@ tags: [smoke]
 | `devices`     | string[]                            | Suite-wide device groups. |
 | `network`     | `fast` \| `slow-3g` \| `offline`    | Throttling profile. |
 | `description` | string                              | Free text; given to the AI evaluator as context. |
-| `auth`        | object                              | `loginUrl`, `username`, `password`, `sessionFile`. |
+| `auth`        | object                              | See auth fields below. |
 
 `auth` enables automatic login before the suite runs. qa-runner navigates to `loginUrl`,
-heuristically fills the username and password fields, and submits. The authenticated session
-(cookies + localStorage) is cached and reused across runs (keyed by `loginUrl`+`username`);
-it auto-re-logins when the session goes stale. Always use `${VAR}` for `username`/`password`
-(see **Credentials & secrets**) — never inline them.
+detects the login form, fills the username and password fields, submits, then waits for the app
+to reach an authenticated state before running any tests. It handles **single-form** and
+**email-first / two-step** flows (fill email → Continue → fill password). The authenticated
+session (cookies + localStorage) is cached and reused across runs (keyed by `loginUrl`+`username`),
+so login normally happens **once per credential per run** — every suite sharing that credential
+reuses the cached session. Always use `${VAR}` for `username`/`password` (see **Credentials &
+secrets**) — never inline them.
 
-For logins the heuristics can't drive (SSO, OTP, multi-step), set `sessionFile` to a
-pre-captured Playwright storageState file instead; qa-runner loads it and skips scripted login.
+Login is **fully deterministic** — no AI, no screenshots. Field detection uses an ordered
+selector cascade (`autocomplete` attributes → input types → name/id/placeholder/aria → labels),
+so it works on most apps with zero tuning. Forms it can't drive (SSO, OTP, captchas) use
+`sessionFile` or the `qa-runner login` capture command (below).
+
+**`auth` fields:**
+
+| Field             | Required | Meaning |
+|-------------------|----------|---------|
+| `accessToken`     | — | **Fastest path.** A Bearer token / JWT to inject directly — skips UI login entirely. Supports `${VAR}`. |
+| `tokenKey`        | — | localStorage key and cookie name used when injecting `accessToken`. Default: `'authToken'`. |
+| `tokenDomain`     | — | Domain for cookie injection when using `accessToken` (e.g. `app.example.com`). Omit if the app only reads from localStorage / headers. |
+| `loginUrl`        | recommended | URL of the login page. Relative paths resolve against `base_url`. |
+| `username`        | if using scripted login | Use `${VAR}` — never inline. |
+| `password`        | if using scripted login | Use `${VAR}` — never inline. |
+| `sessionFile`     | — | Path to a pre-captured Playwright storageState file. Skips scripted login entirely. Use for SSO, OTP, and multi-step flows the heuristics can't drive. |
+| `validationUrl`   | optional | A URL that is only reachable when logged in (e.g. `/dashboard`). When using `accessToken`, qa-runner navigates here after injection to confirm the token was accepted. For scripted login, used to validate a cached session before attempting UI login. **Auto-learned:** after the first successful login qa-runner records the landing URL and uses it as the validationUrl automatically, so you rarely need to set this by hand. An explicit value always wins. |
+| `successSelector` | for SPAs | A CSS selector for an element that only appears when authenticated (e.g. `"[data-testid='user-avatar']"`). Used to detect login completion in apps where the URL does not change after submit. |
+
+**Three auth paths — fastest to slowest:**
+
+```yaml
+# Path 1: Token injection (no UI, no session cache — fastest)
+auth:
+  accessToken: ${QA_ACCESS_TOKEN}
+  tokenKey: authToken                             # optional, default 'authToken'
+  tokenDomain: app.example.com                   # optional, for cookie injection
+  validationUrl: /dashboard                      # recommended: confirms token worked
+
+# Path 2: Cached session / storageState file (no UI on cache hit)
+auth:
+  sessionFile: .qa/sessions/admin.json           # pre-recorded Playwright storageState
+
+# Path 3: Scripted UI login (heuristic — slowest, but zero setup)
+auth:
+  loginUrl: /login
+  username: ${QA_USER}
+  password: ${QA_PASS}
+  validationUrl: /dashboard                      # skip re-login if cached session works
+  successSelector: "[data-testid='user-avatar']" # SPA: wait for this post-submit
+```
+
+**Token injection** (when `accessToken` is set) injects into three layers simultaneously:
+- `localStorage[tokenKey]` on the app's origin
+- `Authorization: Bearer <token>` header on every request
+- A cookie (name=`tokenKey`, domain=`tokenDomain`) — only when `tokenDomain` is set
+
+**Scripted login completion** is detected by racing several signals concurrently (25 s budget,
+but it usually resolves in seconds) — whichever fires first unblocks the run:
+- **URL departure** from `loginUrl` (redirect-based auth).
+- **`successSelector`** becoming visible (SPAs that auth in-place — set this to speed them up).
+- **Login form gone** with the page settled.
+- **Cookie / localStorage mutation** vs a pre-submit snapshot (XHR-based auth).
+
+The verdict is then validated (form gone or URL departed, and no visible error message on the
+login page). **If login fails**, the suite is skipped and the HTML report shows exactly why:
+the final URL, page title, the on-page error text, which signals timed out, and a screenshot.
+
+**Manual capture — `qa-runner login`** — for any app the scripted login can't drive (SSO, OTP,
+unusual forms), log in by hand once and reuse the session:
+
+```bash
+# Key the saved session to a suite's auth: block — the next run reuses it, no scripted login:
+qa-runner login --suite src/checkout/.qa/cart.qa.md
+
+# Or capture to an explicit storageState file to reference via auth.sessionFile:
+qa-runner login https://app.example.com/login --output .qa/sessions/admin.json
+```
+
+It opens a headed browser; log in, then close the window — the session is saved where the runner
+looks for it (and the landing URL is learned automatically). Sessions live in the gitignored
+`.qa-output/sessions/`; delete that folder to force a fresh login.
+
+**Recorded logins become `auth:` automatically.** When `qa-runner record` captures a login
+sequence, it emits an `auth:` block (with `${VAR}` placeholders) instead of raw fill/click
+steps, and writes the real secrets to the gitignored `.qa/.env` — never into the `.qa.md`. If a
+suite still logs in via raw steps without an `auth:` block, the parser warns you to convert it
+(raw-step logins re-login in every fresh browser context; `auth:` caches and shares the session).
 
 ### Per-test metadata (lines between `## Test:` and the first step)
 
@@ -120,17 +199,91 @@ Both the `Verb: target` and `Verb target` forms work where shown.
 |-------------------------------|-------------------------------------------------------------------|-------|
 | **Navigate**                  | `Navigate to /path` · `Navigate to https://...`                   | Relative paths resolve against `base_url`. |
 | **Click**                     | `Click: Add to cart` · `Click Add to cart`                        | Target is a natural-language element description. |
+| **Double-click** / **Right-click** | `Double-click: row 3` · `Right-click: row 3`                 | Compound click variants. |
 | **Fill** / **Type** / **Enter** | `Fill email with: a@b.com` · `Type email: a@b.com`              | `<target> with: <value>` or `<target>: <value>`. |
-| **Assert** / **Check** / **Verify** | `Assert: page title contains "X"`                          | The condition to verify. See **Assertions** below. |
+| **Clear**                     | `Clear: Search`                                                   | Empties an input. |
+| **Check** / **Uncheck**       | `Check: "Remember me"` · `Uncheck: Subscribe`                     | Checkbox/radio actions (**not** assertions — see migration note). |
+| **Assert** / **Verify**       | `Assert: page title contains "X"`                                 | The condition to verify. See **Assertions** below. |
+| **Upload**                    | `Upload: avatar.png to "Photo"` · `Upload: file.png`              | `<file> to <target>`; file paths are relative to the run cwd. |
 | **Screenshot**                | `Screenshot: cart-updated`                                        | Names the captured image in the report. |
 | **Wait**                      | `Wait: 2s` · `Wait for results to load`                           | A duration or a natural-language condition. |
 | **Hover**                     | `Hover: profile menu` · `Hover profile menu`                      | |
 | **Scroll**                    | `Scroll: footer` · `Scroll to bottom` · `Scroll footer`           | |
 | **Select**                    | `Select: Large from size dropdown`                                | `<value> from <target>`. |
 | **Press**                     | `Press: Enter` · `Press Enter`                                    | A keyboard key. |
+| **Focus** / **Blur**          | `Focus: Email` · `Blur`                                           | |
+| **Reload** / **Back** / **Forward** | `Reload` · `Go back` · `Forward`                            | Browser history/navigation; take no target. |
+| **Resize**                    | `Resize to 1280x800`                                              | Sets the viewport (persists for later steps). |
+| **Accept dialog** / **Dismiss dialog** | `Accept dialog` · `Dismiss dialog`                      | Arms a one-shot native-dialog handler for the **next** step's action. Prefer the `[dialog=…]` modifier (below). |
 
 Unrecognised verbs are parsed as a no-op and produce a parser warning — always start a
 step with one of the verbs above.
+
+> **Migration:** `Check` is now a **checkbox action**, no longer an alias for `Assert`. Rewrite
+> any `Check: <condition>` assertions as `Assert:` or `Verify:`.
+
+### Step modifiers
+
+Append a `[key=value, flag, …]` suffix to fine-tune a step. The suffix is stripped before the
+assertion classifier runs, so adding `[soft]` to an assert does not change how it is classified.
+
+| Modifier        | Meaning |
+|-----------------|---------|
+| `timeout=10s` / `timeout=500ms` | Override this step's wait/timeout. |
+| `nth=2`         | Pick the 2nd match (rarely needed — prefer `within`). |
+| `within=header` | Scope element resolution to a container. Landmark-aware: `header`/`nav`/`main`/`footer`/`sidebar`/`dialog`, or an `aria-label` / test-id / labelled region / CSS selector. |
+| `soft`          | Assertion failure marks the test failed but **continues** (collect several failures). |
+| `optional`      | Step failure is **not** counted against the test (best-effort). |
+| `dialog=accept` / `dialog=dismiss` / `dialog=accept:"text"` | Handle the native dialog the step provokes (handler armed just before the action). |
+| `tab=2`         | Run this step against the 2nd browser tab. |
+| `frame="checkout"` | Run this step inside the named iframe. |
+
+```markdown
+- Click: Add to cart [nth=2, within=main]
+- Assert: banner shows "Saved" [soft]
+- Click: Dismiss [optional]
+- Click: Delete [dialog=accept]
+- Fill: Card number with 4111... [frame="checkout"]
+```
+
+A misspelled or unknown modifier inside a recognized `[...]` is a hard parse error (so a typo
+never silently does nothing). A trailing `[...]` that isn't a modifier list — e.g. a CSS target
+like `Click: [data-testid="x"]` — is left attached to the target.
+
+### Includes (reusable snippets)
+
+Factor a repeated sequence (login, cookie-accept, seed) into a `_shared/` snippet and pull it in:
+
+```markdown
+## Test: Checkout
+- Include: login        # inlines _shared/login.qa.md's steps here
+- Navigate to /cart
+```
+
+`Include: <name>` resolves `<name>.qa.md` from the nearest `_shared/` folder walking up the
+tree, then a root `.qa/_shared`. Snippets may include other snippets; cycles and excessive
+nesting fail loudly at parse time. There are no parameters — vary behaviour with `${VAR}`.
+
+### Setup / Teardown
+
+`## Setup` and `## Teardown` blocks run before / after **each** test in the file (and may
+`Include:`):
+
+```markdown
+## Setup
+- Include: login
+
+## Test: Buy a widget
+- Navigate to /products/widget
+- Click: Add to cart
+
+## Teardown
+- Click: Logout
+```
+
+Setup failure fails the test and skips its body; **teardown always runs** (best-effort — its
+failures are reported but never flip the verdict). Suite-level `auth:` login still runs once
+before the whole suite; setup runs per test.
 
 ---
 
@@ -221,6 +374,9 @@ qa-runner run [input]          Run tests. No input → every .qa.md in the proje
 qa-runner list [input]         List discovered .qa.md files (add --json for tooling)
 qa-runner generate <url>       Generate a .qa.md test file from a live URL
 qa-runner record <url>         Record browser actions into a .qa.md file
+qa-runner login [url]          Log in by hand once; save the session for future runs.
+                               --suite <path> keys it to a suite's auth: block;
+                               --output <path> saves a storageState for auth.sessionFile.
 qa-runner ui                   Launch the companion web UI
 qa-runner mcp                  Start the MCP server (stdio) for agents
 qa-runner install-browsers     Download the Chromium build Playwright needs (one-time)
@@ -264,12 +420,16 @@ Follow these so test runs are fast, cheap, and don't flake:
    outcome. Small tests localise failures and make self-healing reliable.
 4. **Order steps as a real user would**, and assert *observable* state after each
    meaningful action (navigation, click, submit) rather than only at the end.
-5. **Use `depends_on` for flows**, not giant tests. e.g. a `Login` test that other tests
-   depend on. Dependent tests are skipped (not failed) if the prerequisite fails, keeping
-   the report readable.
-6. **Never hardcode secrets.** Use `${VAR}` for credentials and tokens (kept in `.qa/.env` or
-   the shell), and put login in `auth:` frontmatter — the session is cached across runs
-   automatically; use `sessionFile` for SSO/OTP flows.
+5. **Use `depends_on` for flows**, not giant tests. e.g. a checkout test that depends on an
+   add-to-cart test. Dependent tests are skipped (not failed) if the prerequisite fails,
+   keeping the report readable. **Don't write login as test steps** — put it in `auth:`
+   frontmatter (next point) so it's cached instead of re-run in every browser context.
+6. **Never hardcode secrets, and let `auth:` handle login.** Use `${VAR}` for credentials and
+   tokens (kept in `.qa/.env` or the shell), and put login in `auth:` frontmatter — the session
+   is cached and shared across suites/runs automatically, and email-first (two-step) forms work
+   out of the box. For SSO/OTP or forms the heuristics can't drive, run `qa-runner login` once
+   (or use `sessionFile`). If you recorded a flow, the recorder already converts its login into
+   an `auth:` block for you.
 7. **Reference elements by their visible label or accessible name** ("Add to cart",
    "Email", "Search"). Avoid brittle CSS/XPath-style descriptions — the engine resolves
    from the accessibility tree and visible text.

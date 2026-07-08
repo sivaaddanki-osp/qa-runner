@@ -22,13 +22,12 @@
  */
 import { chromium } from 'playwright-core';
 import * as readline from 'readline';
-
-interface RecordedAction {
-  type: string;
-  target?: string;
-  value?: string;
-  url?: string;
-}
+import {
+  buildRecordedQaMd,
+  detectLoginSequence,
+  writeSecretsToQaEnv,
+} from '../features/recorded-login.js';
+import type { RecordedAction } from '../features/recorded-login.js';
 
 interface Command {
   id: string;
@@ -120,38 +119,35 @@ async function main(): Promise<void> {
         type: 'fill',
         target: label,
         value: el.value,
+        // The input's type attribute — lets login detection spot the password
+        // fill regardless of how the field is labelled.
+        inputType: el instanceof HTMLInputElement ? el.type : undefined,
       });
     });
   });
 
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
+  // A recorded login becomes an auth: block (cached-session model) instead of raw
+  // steps; its secrets go to the gitignored .qa/.env, never into the .qa.md. The
+  // 'auth-detected' event lets the UI tell the user which vars were written.
   function buildDoneContent(): string {
-    const steps = actions
-      .map((a) => {
-        if (a.type === 'navigate' && a.url) {
-          const rel = a.url.replace(baseUrl.replace(/\/$/, ''), '') || '/';
-          return `- Navigate to ${rel}`;
-        }
-        if (a.type === 'click' && a.target) return `- Click: ${a.target}`;
-        if (a.type === 'fill' && a.target) return `- Fill ${a.target}: ${a.value ?? ''}`;
-        return null;
-      })
-      .filter(Boolean)
-      .join('\n');
-
-    return `---
-suite: Recorded Session
-base_url: ${baseUrl}
-tags: [recorded]
----
-
-## Test: Recorded Flow
-priority: medium
-
-${steps}
-- Screenshot: end-state
-`;
+    const login = detectLoginSequence(actions, baseUrl);
+    let vars = { username: 'QA_USERNAME', password: 'QA_PASSWORD' };
+    if (login) {
+      const result = writeSecretsToQaEnv(process.cwd(), {
+        QA_USERNAME: login.usernameValue,
+        QA_PASSWORD: login.passwordValue,
+      });
+      vars = { username: result.varNames.QA_USERNAME, password: result.varNames.QA_PASSWORD };
+      emit({
+        type: 'auth-detected',
+        vars: [...result.written, ...result.reused],
+        envPath: result.envPath,
+        gitignoreCovered: result.gitignoreCovered,
+      });
+    }
+    return buildRecordedQaMd(actions, baseUrl, login, vars);
   }
 
   // Handle stdin commands

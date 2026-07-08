@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Engine Fixture</title>
+  </head>
+  <body>
+    <header>
+      <button id="hdr-add">Add to cart</button>
+    </header>
+
+    <main>
+      <button id="main-add-1">Add to cart</button>
+      <button id="main-add-2">Add to cart</button>
+
+      <label><input type="checkbox" id="remember" /> Remember me</label>
+
+      <input type="file" id="avatar" aria-label="Photo" />
+
+      <button id="confirm-btn" onclick="if (confirm('Sure?')) { document.getElementById('out').textContent = 'confirmed'; }">
+        Delete
+      </button>
+      <p id="out"></p>
+
+      <button id="slow">reveal</button>
+      <div id="late" style="display:none">Loaded</div>
+      <script>
+        document.getElementById('slow').addEventListener('click', () => {
+          setTimeout(() => {
+            document.getElementById('late').style.display = 'block';
+          }, 300);
+        });
+      </script>
+    </main>
+
+    <footer>
+      <button id="ftr-add">Add to cart</button>
+    </footer>
+  </body>
+</html>
